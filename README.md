@@ -88,6 +88,7 @@ It asks before stopping any local web server or disabling anything. It installs 
 - Registers a `.test` DNS hook so `anything.test` resolves to your machine:
   - Windows: an NRPT rule (one admin prompt, once).
   - macOS: `/etc/resolver/test` (sudo, once).
+  - Windows with port 53 taken (Internet Connection Sharing, which Hyper-V and WSL keep restarting): set the user env var `WPD_DNS_PORT=5354` and run setup again. The NRPT rule cannot use another port, so each `wpd new` / `wpd clone` then adds `127.0.0.1 <name>.test mail.<name>.test # wpd:<name>` to the hosts file (one admin prompt per site) and `wpd rm` removes only that marked line.
 - Starts two shared containers: Traefik (HTTPS routing on 80/443) and dnsmasq (answers `.test`).
 - Offers (default no) to install the Claude skill to `~/.claude/skills/wpd/SKILL.md`.
 

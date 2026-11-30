@@ -40,7 +40,7 @@ function Get-PortFix {
         return "$Holder is using port $Port, but wpd cannot safely stop and restart it here. Stop $Holder manually, then re-run 'wpd setup'."
     }
     if ($Role -eq 'dns' -and $Holder -eq 'svchost') {
-        return "A Windows service (svchost) is using port $Port, usually Internet Connection Sharing. Disable Internet Connection Sharing (service SharedAccess) or free the port, then re-run 'wpd setup'. If Windows keeps restarting it (Hyper-V and WSL networking do), use another port instead: set the user environment variable WPD_DNS_PORT=5354, re-run 'wpd setup' in a new terminal, and add '127.0.0.1 <name>.test' to the hosts file for each site (the .test rule only works on port 53)."
+        return "A Windows service (svchost) is using port $Port, usually Internet Connection Sharing. Disable Internet Connection Sharing (service SharedAccess) or free the port, then re-run 'wpd setup'. If Windows keeps restarting it (Hyper-V and WSL networking do), use another port instead: set the user environment variable WPD_DNS_PORT=5354, and re-run 'wpd setup' in a new terminal. The .test rule only works on port 53, so wpd then adds a hosts-file line for each site it creates (one UAC prompt) and removes it with 'wpd rm'."
     }
     "'$Holder' is using port $Port and wpd does not recognize it, so it will not stop it. Stop it yourself or free the port, then re-run 'wpd setup'."
 }
