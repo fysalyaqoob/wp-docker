@@ -109,7 +109,56 @@ function Expand-Wpress {
         if ($url) { Write-Warning 'package.json has no site URL; using the siteurl row of the database.' }
     }
     if (-not $url) { throw 'Could not determine the original site URL from the archive. Pass it with --old-url https://live.example.com.' }
-    [pscustomobject]@{ DatabasePath = $dbPath; FileCount = $count; OldUrl = $url.TrimEnd('/') }
+    [pscustomobject]@{ DatabasePath = $dbPath; FileCount = $count; OldUrl = $url.TrimEnd('/'); Activation = (Get-WpressActivation $pkgText) }
+}
+
+function Get-WpressActivation {
+    # AI1WM exports the database with template, stylesheet and active_plugins blanked (so a restore cannot fatal on a
+    # missing theme or plugin) and records the real values in package.json; its own importer puts them back. Without
+    # this the clone serves a blank page. Returns $null when package.json has nothing usable. Names are validated
+    # because they end up in the database.
+    param([string]$PackageText)
+    if (-not $PackageText) { return $null }
+    try { $pk = $PackageText | ConvertFrom-Json -ErrorAction Stop } catch { return $null }
+    $slug = '^[A-Za-z0-9._-]{1,200}\z'
+    $t = "$($pk.Template)"; $s = "$($pk.Stylesheet)"
+    if ($t -notmatch $slug -or $t -match '^\.+\z') { $t = '' }
+    if ($s -notmatch $slug -or $s -match '^\.+\z') { $s = $t }
+    if (-not $t) { $s = '' }
+    $plugins = @(@($pk.Plugins) | ForEach-Object { "$_" } | Where-Object { $_ -match '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?\.php\z' -and $_ -notmatch '(^|/)\.\.' } | Select-Object -Unique)
+    if (-not $t -and -not $plugins) { return $null }
+    [pscustomobject]@{ Template = $t; Stylesheet = $s; Plugins = $plugins }
+}
+
+function Restore-SiteActivation {
+    # Re-applies the theme and active plugins from package.json, only where the imported database left them blank and
+    # only for code that was actually copied into the site. Runs before the clone safety step, so risky plugins are
+    # still deactivated afterwards. Options are written directly (no activation hooks), as AI1WM's importer does.
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][object]$Activation)
+    $wc = Join-Path (Join-Path (Get-WpdConfig).SitesRoot $Name) 'wp-content'
+    $t = $Activation.Template; $s = $Activation.Stylesheet
+    if ($t -and -not ((Test-Path -LiteralPath (Join-Path $wc "themes/$t") -PathType Container) -and (Test-Path -LiteralPath (Join-Path $wc "themes/$s") -PathType Container))) {
+        Write-Warning "The backup's theme ($s) is not in the archive; the theme was left unset."
+        $t = ''; $s = ''
+    }
+    $plugins = @($Activation.Plugins | Where-Object { Test-Path -LiteralPath (Join-Path $wc "plugins/$_") -PathType Leaf })
+    $missing = @($Activation.Plugins | Where-Object { $plugins -notcontains $_ })
+    if ($missing) { Write-Warning "Not activated (plugin files missing from the archive): $($missing -join ', ')" }
+    if (-not $t -and -not $plugins) { return }
+
+    # Existence is checked with COUNT(*): get_var() returns null for an empty value, which is exactly what AI1WM leaves.
+    $php = 'global $wpdb; $a = json_decode(getenv("WPD_ACT"), true);' +
+        ' $get = function ($o) use ($wpdb) { return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $o)); };' +
+        ' $set = function ($o, $v) use ($wpdb) { if (!$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = %s", $o))) { $wpdb->insert($wpdb->options, array("option_name" => $o, "option_value" => $v, "autoload" => "yes")); } else { $wpdb->update($wpdb->options, array("option_value" => $v), array("option_name" => $o)); } };' +
+        ' if ($a["template"] !== "" && (string) $get("template") === "") { $set("template", $a["template"]); $set("stylesheet", $a["stylesheet"]); echo "wpd-theme\n"; }' +
+        ' if ($a["plugins"] && !maybe_unserialize((string) $get("active_plugins"))) { $set("active_plugins", serialize(array_values($a["plugins"]))); echo "wpd-plugins\n"; }' +
+        ' wp_cache_flush();'
+    $env:WPD_ACT = @{ template = $t; stylesheet = $s; plugins = $plugins } | ConvertTo-Json -Compress
+    try {
+        $out = (Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', '-e', 'WPD_ACT', 'wpcli', 'wp', 'eval', '--skip-plugins', '--skip-themes', $php) | Out-String)
+    } finally { Remove-Item Env:WPD_ACT -ErrorAction SilentlyContinue }
+    if ($out -match 'wpd-theme') { Write-Host "Restored the theme from the backup: $s." }
+    if ($out -match 'wpd-plugins') { Write-Host "Restored $($plugins.Count) active plugins from the backup." }
 }
 
 function Convert-SqlPrefixToken {
@@ -154,7 +203,7 @@ function Import-Wpress {
 
         $site = New-WpdSite $Name
         $created = $true
-        Import-SiteContent -Name $Name -ContentDir (Join-Path $work 'content') -SqlFile $sql -OldUrl $x.OldUrl -NoUploads:$NoUploads -AdminPassword $site.AdminPassword
+        Import-SiteContent -Name $Name -ContentDir (Join-Path $work 'content') -SqlFile $sql -OldUrl $x.OldUrl -NoUploads:$NoUploads -AdminPassword $site.AdminPassword -Activation $x.Activation
         $keep = $true
         $site
     } catch {

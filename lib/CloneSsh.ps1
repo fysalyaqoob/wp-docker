@@ -103,7 +103,8 @@ function Import-SiteContent {
         [Parameter(Mandatory)][string]$SqlFile,
         [Parameter(Mandatory)][string]$OldUrl,
         [switch]$NoUploads,
-        [string]$AdminPassword
+        [string]$AdminPassword,
+        [object]$Activation   # .wpress only: theme and plugins the dump left blank (see Get-WpressActivation)
     )
     Assert-SiteExists $Name
     if (-not (Test-Path -LiteralPath $ContentDir -PathType Container)) { throw "Content folder not found: $ContentDir" }
@@ -150,6 +151,7 @@ function Import-SiteContent {
     # From here the data is in; a failure keeps the site.
     try {
         if ($AdminPassword) { Set-SiteAdminPassword $Name $AdminPassword }
+        if ($Activation) { Restore-SiteActivation $Name $Activation }
         try { Invoke-SiteWpCli $Name @('rewrite', 'flush', '--hard') | Out-Null } catch { Write-Warning "Permalinks were not flushed: $($_.Exception.Message)" }
         Write-Host 'Applying clone safety defaults...'
         Set-CloneSafety -Name $Name -OldUrl $OldUrl
