@@ -404,3 +404,23 @@ Describe 'Infra integration (real Docker, alternate ports)' -Tag Integration -Sk
         (& docker exec wpdtest-dns nslookup anything.test 127.0.0.1) -join "`n" | Should -Match '127\.0\.0\.1'
     }
 }
+
+Describe 'Get-ForeignPortContainer' {
+    BeforeEach { $script:p0 = $env:WPD_INFRA_PREFIX; $env:WPD_INFRA_PREFIX = $null }
+    AfterEach { $env:WPD_INFRA_PREFIX = $script:p0 }
+    It 'names another container on the port and ignores wpd''s own Traefik and lookalike ports' {
+        Mock Invoke-Docker { @('wpd-traefik|0.0.0.0:443->443/tcp', 'other|0.0.0.0:8443->443/tcp', 'traefik|0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp') }
+        Get-ForeignPortContainer 443 | Should -Be 'traefik'
+        Get-ForeignPortContainer 8443 | Should -Be 'other'
+        Get-ForeignPortContainer 81 | Should -BeNullOrEmpty
+    }
+    It 'returns null when docker fails' {
+        Mock Invoke-Docker { throw 'no docker' }
+        Get-ForeignPortContainer 443 | Should -BeNullOrEmpty
+    }
+    It 'makes Wait-PortsFree throw a docker stop fix' {
+        Mock Get-PortHolder { 'com.docker.backend' }
+        Mock Invoke-Docker { @('traefik|0.0.0.0:443->443/tcp') }
+        { Wait-PortsFree -TimeoutSeconds 0 } | Should -Throw "*docker stop traefik*"
+    }
+}

@@ -6,6 +6,25 @@ function Test-OwnHolder {
     $Holder -match '^(com\.docker|docker|vpnkit|wslrelay|wslhost|limactl)'
 }
 
+function Get-ForeignPortContainer {
+    # Docker publishes every container's ports through its own backend process, so Test-OwnHolder cannot tell wpd's
+    # Traefik from another project's container on the same port (seen: a leftover Traefik on 80/443 made setup fail
+    # with "ports are not available" while doctor said ok). Returns that container's name, or $null.
+    param([Parameter(Mandatory)][int]$Port)
+    $own = "$((Get-WpdConfig).InfraPrefix)-traefik"
+    try { $lines = @(Invoke-Docker @('ps', '--format', '{{.Names}}|{{.Ports}}')) } catch { return $null }
+    foreach ($l in $lines) {
+        $n, $ports = "$l".Split('|', 2)
+        if ($n -and $n -ne $own -and "$ports".Contains(":$Port->")) { return $n }
+    }
+    $null
+}
+
+function Get-ContainerPortFix {
+    param([int]$Port, [string]$Container)
+    "Docker container '$Container' (not part of wpd) publishes port $Port. Stop it with 'docker stop $Container' (start it again later with 'docker start $Container'), then re-run 'wpd setup'."
+}
+
 function Invoke-ServerCommand {
     param([Parameter(Mandatory)][string]$Command)
     & ([scriptblock]::Create($Command))
@@ -21,7 +40,7 @@ function Get-PortFix {
         return "$Holder is using port $Port, but wpd cannot safely stop and restart it here. Stop $Holder manually, then re-run 'wpd setup'."
     }
     if ($Role -eq 'dns' -and $Holder -eq 'svchost') {
-        return "A Windows service (svchost) is using port $Port, usually Internet Connection Sharing. Disable Internet Connection Sharing (service SharedAccess) or free the port, then re-run 'wpd setup'."
+        return "A Windows service (svchost) is using port $Port, usually Internet Connection Sharing. Disable Internet Connection Sharing (service SharedAccess) or free the port, then re-run 'wpd setup'. If Windows keeps restarting it (Hyper-V and WSL networking do), use another port instead: set the user environment variable WPD_DNS_PORT=5354, re-run 'wpd setup' in a new terminal, and add '127.0.0.1 <name>.test' to the hosts file for each site (the .test rule only works on port 53)."
     }
     "'$Holder' is using port $Port and wpd does not recognize it, so it will not stop it. Stop it yourself or free the port, then re-run 'wpd setup'."
 }
@@ -102,12 +121,13 @@ function Wait-PortsFree {
         $busy = @()
         foreach ($port in $c.HttpPort, $c.HttpsPort) {
             $h = Get-PortHolder -Port $port -Protocol tcp
-            if ($h -and -not (Test-OwnHolder $h)) { $busy += [pscustomobject]@{ Port = $port; Holder = $h } }
+            if ($h -and -not (Test-OwnHolder $h)) { $busy += [pscustomobject]@{ Port = $port; Holder = $h; Container = $null } }
+            elseif ($h -and ($ctr = Get-ForeignPortContainer $port)) { $busy += [pscustomobject]@{ Port = $port; Holder = $h; Container = $ctr } }
         }
         if (-not $busy) { return }
         if ($i -lt $TimeoutSeconds * 2) { Start-Sleep -Milliseconds 500 }
     }
-    throw (($busy | ForEach-Object { Get-PortFix -Port $_.Port -Holder $_.Holder -Role web }) -join "`n")
+    throw (($busy | ForEach-Object { if ($_.Container) { Get-ContainerPortFix -Port $_.Port -Container $_.Container } else { Get-PortFix -Port $_.Port -Holder $_.Holder -Role web } }) -join "`n")
 }
 
 function Invoke-DockerRetry {

@@ -10,8 +10,10 @@ function Test-Infra {
 
     foreach ($port in $c.HttpPort, $c.HttpsPort) {
         $h = Get-PortHolder -Port $port -Protocol tcp
-        $ok = (-not $h) -or (Test-OwnHolder $h)
-        & $add "Port $port free for Traefik" $ok $(if (-not $ok) { Get-PortFix -Port $port -Holder $h -Role web })
+        $ctr = if ($h -and $dockerOk -and (Test-OwnHolder $h)) { Get-ForeignPortContainer $port }
+        $ok = (-not $h) -or ((Test-OwnHolder $h) -and -not $ctr)
+        $fix = if ($ctr) { Get-ContainerPortFix -Port $port -Container $ctr } elseif (-not $ok) { Get-PortFix -Port $port -Holder $h -Role web }
+        & $add "Port $port free for Traefik" $ok $fix
     }
     $h = Get-PortHolder -Port $c.DnsPort -Protocol udp
     $ok = (-not $h) -or (Test-OwnHolder $h)

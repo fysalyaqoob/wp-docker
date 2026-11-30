@@ -39,7 +39,7 @@ BeforeAll {
     }
     function script:B([string]$t) { , [Text.Encoding]::UTF8.GetBytes($t) }
 
-    $script:pkg = '{"SiteURL":"https://live.example.com","HomeURL":"https://live.example.com"}'
+    $script:pkg = '{"SiteURL":"https://live.example.com","HomeURL":"https://live.example.com","Template":"mytheme","Plugins":["p/p.php"]}'
     $script:sqlText = "DROP TABLE IF EXISTS ``SERVMASK_PREFIX_options``;`nCREATE TABLE ``SERVMASK_PREFIX_options`` (a int);`nCREATE TABLE ``SERVMASK_PREFIX_posts`` (a int);`nCREATE TABLE ``SERVMASK_PREFIX_users`` (a int);`nINSERT INTO ``SERVMASK_PREFIX_options`` VALUES ('SERVMASK_PREFIX_user_roles');`n"
     function script:Std-Entries { @(
         @{ Name = 'package.json'; Path = '.'; Data = (B $script:pkg) },
@@ -109,6 +109,62 @@ Describe 'Expand-Wpress' {
     }
 }
 
+Describe 'Get-WpressActivation' {
+    It 'reads theme and plugins from package.json' {
+        $a = Get-WpressActivation '{"Template":"Divi","Stylesheet":"Divi-child","Plugins":["woocommerce/woocommerce.php","hello.php"]}'
+        $a.Template | Should -Be 'Divi'
+        $a.Stylesheet | Should -Be 'Divi-child'
+        $a.Plugins | Should -Be @('woocommerce/woocommerce.php', 'hello.php')
+    }
+    It 'drops unsafe names and falls back to the template as stylesheet' {
+        $a = Get-WpressActivation '{"Template":"Divi","Stylesheet":"../x","Plugins":["../evil.php","a/b/c.php","ok/ok.php","x.txt","a''b/c.php"]}'
+        $a.Stylesheet | Should -Be 'Divi'
+        $a.Plugins | Should -Be @('ok/ok.php')
+    }
+    It 'returns null for no data, bad JSON or nothing usable' {
+        Get-WpressActivation '' | Should -BeNullOrEmpty
+        Get-WpressActivation '{bad' | Should -BeNullOrEmpty
+        Get-WpressActivation '{"SiteURL":"https://a.example.com","Template":"..","Plugins":[]}' | Should -BeNullOrEmpty
+    }
+    It 'is returned by Expand-Wpress' {
+        $w = Join-Path $script:fx ([guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory $w | Out-Null
+        $e = Std-Entries; $e[0] = @{ Name = 'package.json'; Path = '.'; Data = (B '{"SiteURL":"https://live.example.com","Template":"mytheme","Plugins":["p/p.php"]}') }
+        $f = Join-Path $w 'a.wpress'; New-TestWpress $f $e
+        $r = Expand-Wpress $f (Join-Path $w 'out')
+        $r.Activation.Template | Should -Be 'mytheme'
+        $r.Activation.Stylesheet | Should -Be 'mytheme'
+        $r.Activation.Plugins | Should -Be @('p/p.php')
+    }
+}
+
+Describe 'Restore-SiteActivation' {
+    BeforeEach {
+        $script:e0 = $env:WPD_SITES_ROOT
+        $env:WPD_SITES_ROOT = Join-Path $script:fx ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        $wc = Join-Path $env:WPD_SITES_ROOT 's1/wp-content'
+        New-Item -ItemType Directory (Join-Path $wc 'themes/parent'), (Join-Path $wc 'themes/child'), (Join-Path $wc 'plugins/here') -Force | Out-Null
+        Set-Content (Join-Path $wc 'plugins/here/here.php') '<?php'
+        $script:act = $null
+        Mock Invoke-SiteCompose { $script:act = $env:WPD_ACT | ConvertFrom-Json; "wpd-theme`nwpd-plugins" }
+    }
+    AfterEach { $env:WPD_SITES_ROOT = $script:e0 }
+    It 'passes only code that exists in the site and clears the env var' {
+        Restore-SiteActivation s1 ([pscustomobject]@{ Template = 'parent'; Stylesheet = 'child'; Plugins = @('here/here.php', 'gone/gone.php') }) -WarningAction SilentlyContinue 6>$null
+        $script:act.template | Should -Be 'parent'
+        $script:act.stylesheet | Should -Be 'child'
+        @($script:act.plugins) | Should -Be @('here/here.php')
+        $env:WPD_ACT | Should -BeNullOrEmpty
+    }
+    It 'leaves the theme unset when it is missing from the archive' {
+        Restore-SiteActivation s1 ([pscustomobject]@{ Template = 'parent'; Stylesheet = 'nochild'; Plugins = @('here/here.php') }) -WarningAction SilentlyContinue 6>$null
+        $script:act.template | Should -Be ''
+    }
+    It 'does nothing when neither theme nor plugins are present' {
+        Restore-SiteActivation s1 ([pscustomobject]@{ Template = 'none'; Stylesheet = 'none'; Plugins = @('gone/gone.php') }) -WarningAction SilentlyContinue 6>$null
+        Should -Invoke Invoke-SiteCompose -Times 0
+    }
+}
+
 Describe 'Convert-SqlPrefixToken' {
     It 'replaces the token across chunk boundaries' {
         $in = Join-Path $script:fx 'in.sql'; $out = Join-Path $script:fx 'out.sql'
@@ -134,7 +190,7 @@ Describe 'Import-Wpress' {
         Mock New-WpdSite { $script:created++; New-Item -ItemType Directory (Join-Path $env:WPD_SITES_ROOT $Name) | Out-Null; [pscustomobject]@{ Name = $Name; Url = "https://$Name.test"; Path = (Join-Path $env:WPD_SITES_ROOT $Name); AdminUser = 'admin'; AdminPassword = 'pw' } }
         Mock Import-SiteContent {
             if ($script:throwImport) { throw $script:throwImport }
-            $script:got = [pscustomobject]@{ OldUrl = $OldUrl; NoUploads = [bool]$NoUploads; Sql = (Get-Content $SqlFile -Raw); Theme = (Test-Path (Join-Path $ContentDir 'themes/mytheme/style.css')); Dir = $ContentDir }
+            $script:got = [pscustomobject]@{ OldUrl = $OldUrl; NoUploads = [bool]$NoUploads; Sql = (Get-Content $SqlFile -Raw); Theme = (Test-Path (Join-Path $ContentDir 'themes/mytheme/style.css')); Dir = $ContentDir; Activation = $Activation }
         }
         Mock Remove-FailedImportSite { $script:cleaned++; Remove-Item (Join-Path $env:WPD_SITES_ROOT $Name) -Recurse -Force }
     }
@@ -146,6 +202,8 @@ Describe 'Import-Wpress' {
         $script:got.OldUrl | Should -Be 'https://live.example.com'
         $script:got.NoUploads | Should -BeTrue
         $script:got.Theme | Should -BeTrue
+        $script:got.Activation.Template | Should -Be 'mytheme'
+        $script:got.Activation.Plugins | Should -Be @('p/p.php')
         $script:got.Sql | Should -Not -Match 'SERVMASK'
         $script:got.Sql | Should -Match 'CREATE TABLE `wp_options`'
         $script:got.Sql | Should -Match "'wp_user_roles'"

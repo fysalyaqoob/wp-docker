@@ -40,7 +40,8 @@ Run `wpd doctor` before anything else. It prints `[ ok ]` or `[FAIL]` per check 
 
 1. `wpd doctor`. Ask for the source: SSH target and remote WordPress path, or a .wpress file (and the live URL if it is not auto-detected).
 2. Run the matching `wpd clone`. Large sites take minutes. Use `--no-uploads` for a faster clone when media is not needed.
-3. Report the result and any warnings.
+3. Check the page itself, not only the status code: a 200 with an empty body is a broken clone. `curl.exe --ssl-no-revoke -s https://<name>.test/` must return HTML with the site's `<title>`. A .wpress clone prints "Restored the theme ..." and "Restored N active plugins ..."; if those lines are missing and the page is blank, the theme or `active_plugins` are empty in the database (All-in-One WP Migration blanks them in its dump and keeps them in `package.json`).
+4. Report the result and any warnings.
 
 ## Safety defaults after a clone
 
@@ -54,3 +55,5 @@ Run `wpd doctor` before anything else. It prints `[ ok ]` or `[FAIL]` per check 
 
 - Windows: `.test` routing uses an NRPT rule (admin prompt once during setup). Use `curl.exe --ssl-no-revoke` for manual HTTPS checks.
 - macOS: `/etc/resolver/test` (sudo once during setup). Untested; say so if something fails.
+- Windows port 53: Internet Connection Sharing often holds it, and Hyper-V/WSL networking restarts it even after it is disabled. Do not keep fighting it (Docker Desktop's WSL2 backend relies on that networking). With the user's yes: set the user env var `WPD_DNS_PORT=5354`, have them re-run `wpd setup` in a new terminal, and add `127.0.0.1 <name>.test` to the hosts file for each site (admin prompt). The `.test` NRPT rule only works on port 53, so the hosts line is what resolves the site.
+- Ports 80/443 held by another Docker container (for example a leftover Traefik): doctor names it. Stopping it is the user's call; `docker stop <name>` keeps its data and `docker start <name>` brings it back.
