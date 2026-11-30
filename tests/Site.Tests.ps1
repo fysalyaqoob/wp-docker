@@ -76,7 +76,7 @@ Describe 'Format-SiteCompose' {
 Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
     BeforeEach {
         $script:saved = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
             $script:saved[$n] = [Environment]::GetEnvironmentVariable($n)
             [Environment]::SetEnvironmentVariable($n, $null)
         }
@@ -378,7 +378,7 @@ Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
 Describe 'Site integration (real Docker, alternate ports)' -Tag Integration -Skip:(-not $env:WPD_INTEGRATION) {
     BeforeAll {
         $script:keep = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
             $script:keep[$n] = [Environment]::GetEnvironmentVariable($n)
         }
         $base = if ($env:WPD_INT_BASE) { $env:WPD_INT_BASE } else { [IO.Path]::GetTempPath() }
@@ -386,7 +386,7 @@ Describe 'Site integration (real Docker, alternate ports)' -Tag Integration -Ski
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_INFRA_PREFIX = 'wpdtest'
         $script:curl = { param([string[]]$a) & curl.exe --silent --show-error --ssl-no-revoke --resolve 'smoke.test:8443:127.0.0.1' @a }
     }
     AfterAll {

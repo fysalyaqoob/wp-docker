@@ -199,6 +199,72 @@ function Register-TestDns {
     if (-not (Test-TestDns)) { throw 'The .test DNS hook was not created. Re-run wpd setup and approve the elevation prompt.' }
 }
 
+function Test-HostsFallback {
+    # The Windows NRPT rule can only send .test queries to port 53. With WPD_DNS_PORT moved off 53 (Internet Connection
+    # Sharing holds it), the DNS container is unreachable for names, so each site needs a hosts line instead.
+    # macOS /etc/resolver accepts a port, so it never needs this.
+    $IsWindows -and (Get-WpdConfig).DnsPort -ne 53
+}
+
+function Get-HostsPath {
+    if ($env:WPD_HOSTS_FILE) { return $env:WPD_HOSTS_FILE }   # tests
+    Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+}
+
+function Invoke-WpdElevated {
+    # Runs a PowerShell script with administrator rights: directly when this process already has them (or a test hosts
+    # file is in use), otherwise through one UAC prompt. -EncodedCommand avoids any quoting of the script.
+    param([Parameter(Mandatory)][string]$Script)
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin -or $env:WPD_HOSTS_FILE) { & ([scriptblock]::Create($Script)); return }
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Script))
+    Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -Wait -ArgumentList '-NoProfile', '-EncodedCommand', $enc
+}
+
+function Test-SiteHosts {
+    # True when the hosts file already maps <name>.test (wpd's line or one the user added by hand).
+    param([Parameter(Mandatory)][string]$Name)
+    $h = Get-HostsPath
+    if (-not (Test-Path -LiteralPath $h)) { return $false }
+    $tld = (Get-WpdConfig).Tld
+    [bool](Get-Content -LiteralPath $h | Where-Object { $_ -notmatch '^\s*#' -and $_ -match "(^|\s)$([regex]::Escape("$Name.$tld"))(\s|#|$)" })
+}
+
+function Add-SiteHosts {
+    # Never throws: the site works once the line exists, so a declined prompt only costs a warning with the manual fix.
+    param([Parameter(Mandatory)][string]$Name)
+    Assert-SiteName $Name
+    if (-not (Test-HostsFallback) -or (Test-SiteHosts $Name)) { return }
+    $tld = (Get-WpdConfig).Tld
+    $line = "127.0.0.1 $Name.$tld mail.$Name.$tld # wpd:$Name"
+    $h = Get-HostsPath
+    Write-Host "Adding '$Name.$tld' to the hosts file (DNS runs on port $((Get-WpdConfig).DnsPort), which the .test rule cannot reach). A UAC prompt may appear."
+    # Name is validated ([a-z0-9-]), so it is safe inside single quotes.
+    $script = "`$h = '$($h.Replace("'", "''"))'; `$t = if (Test-Path -LiteralPath `$h) { [IO.File]::ReadAllText(`$h) } else { '' }; " +
+        "`$pre = if (`$t -and -not `$t.EndsWith([char]10)) { [Environment]::NewLine } else { '' }; " +
+        "[IO.File]::AppendAllText(`$h, `$pre + '$line' + [Environment]::NewLine); if (-not `$env:WPD_HOSTS_FILE) { ipconfig /flushdns | Out-Null }"
+    try { Invoke-WpdElevated $script } catch { }
+    if (-not (Test-SiteHosts $Name)) { Write-Warning "The hosts line was not added. Add this line to $h as administrator: $line" }
+}
+
+function Remove-SiteHosts {
+    # Removes only lines wpd added (marker '# wpd:<name>'); a hand-written line is left alone and mentioned.
+    param([Parameter(Mandatory)][string]$Name)
+    Assert-SiteName $Name
+    $h = Get-HostsPath
+    if (-not $IsWindows -or -not (Test-Path -LiteralPath $h)) { return }
+    $marker = "# wpd:$Name"
+    $ours = @(Get-Content -LiteralPath $h | Where-Object { $_.TrimEnd().EndsWith($marker) })
+    if ($ours) {
+        Write-Host "Removing '$Name' from the hosts file. A UAC prompt may appear."
+        $script = "`$h = '$($h.Replace("'", "''"))'; `$keep = @([IO.File]::ReadAllLines(`$h) | Where-Object { -not `$_.TrimEnd().EndsWith('$marker') }); " +
+            "[IO.File]::WriteAllText(`$h, ((`$keep -join [Environment]::NewLine) + [Environment]::NewLine)); if (-not `$env:WPD_HOSTS_FILE) { ipconfig /flushdns | Out-Null }"
+        try { Invoke-WpdElevated $script } catch { }
+        if (@(Get-Content -LiteralPath $h | Where-Object { $_.TrimEnd().EndsWith($marker) })) { Write-Warning "Could not remove the '$Name' line from $h; delete it by hand as administrator." }
+    }
+    if (Test-SiteHosts $Name) { Write-Warning "$h still maps $Name.$((Get-WpdConfig).Tld) (a line wpd did not add); remove it by hand if you no longer need it." }
+}
+
 function Get-TarPath {
     # Windows: the built-in bsdtar. A GNU tar earlier on PATH (Git for Windows) reads "C:\x" as a remote host.
     if ($IsWindows) {

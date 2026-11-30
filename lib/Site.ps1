@@ -212,6 +212,7 @@ function New-WpdSite {
             if ($certWritten) { try { Update-TraefikCerts } catch { Write-Warning "Could not reload Traefik: $($_.Exception.Message)" } }
         }
     }
+    Add-SiteHosts $Name   # only when the DNS port is not 53 (Windows); never throws
     [pscustomobject]@{ Name = $Name; Url = $url; Path = $dir; AdminUser = 'admin'; AdminPassword = $adminPassword }
 }
 
@@ -264,6 +265,7 @@ function Remove-WpdSite {
     }
     Remove-SiteDockerObjects $Name
     Remove-SiteFiles $Name -RequireMarker
+    try { Remove-SiteHosts $Name } catch { Write-Warning "Hosts file not cleaned: $($_.Exception.Message)" }
     if ($certs) { try { Update-TraefikCerts } catch { Write-Warning "Could not reload Traefik: $($_.Exception.Message)" } }
     Write-Host "Removed $Name."
 }

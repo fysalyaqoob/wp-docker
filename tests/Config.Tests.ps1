@@ -7,7 +7,7 @@ BeforeAll {
 Describe 'Get-WpdConfig' {
     BeforeEach {
         $script:saved = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
             $script:saved[$n] = [Environment]::GetEnvironmentVariable($n)
             [Environment]::SetEnvironmentVariable($n, $null)
         }
