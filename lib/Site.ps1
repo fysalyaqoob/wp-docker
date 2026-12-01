@@ -21,14 +21,25 @@ function Format-SiteCompose {
     foreach ($k in 'Name', 'Tld', 'Php', 'DbPassword') {
         if (-not $Vars[$k]) { throw "Format-SiteCompose: missing '$k'." }
     }
-    $v = @{ Network = 'wpd-net'; HttpsPort = 443; Project = "wpd-$($Vars.Name)" }
+    $v = @{ Network = 'wpd-net'; HttpsPort = 443; Project = "wpd-$($Vars.Name)"; CodeMount = (Get-WpdConfig).CodeMount }
     foreach ($k in $Vars.Keys) { $v[$k] = $Vars[$k] }
+    if ($v.CodeMount -cnotin 'volume', 'bind') { throw "Format-SiteCompose: invalid CodeMount '$($v.CodeMount)'. Use 'volume' or 'bind'." }
+    if ($v.CodeMount -eq 'bind') { $v.ThemesMount = './wp-content/themes'; $v.PluginsMount = './wp-content/plugins'; $v.CodeVolumes = '' }
+    else { $v.ThemesMount = 'themes'; $v.PluginsMount = 'plugins'; $v.CodeVolumes = "  themes:`n  plugins:`n" }
     $port = if ([int]$v.HttpsPort -ne 443) { ":$($v.HttpsPort)" } else { '' }
     $v.Url = "https://$($v.Name).$($v.Tld)$port"
     $text = (Get-Content (Get-SiteTemplate 'docker-compose.yml.tpl') -Raw) -replace "`r`n", "`n"
     foreach ($k in $v.Keys) { $text = $text.Replace("{{$k}}", [string]$v[$k]) }
     if ($text -match '\{\{(\w+)\}\}') { throw "Format-SiteCompose: unresolved token {{$($Matches[1])}}." }
     $text
+}
+
+function Get-SiteCodeMount {
+    # 'volume' when the site's compose file keeps themes in a Docker volume, otherwise 'bind' (sites made before this
+    # option existed, and any compose file that does not say so, keep their shared folders).
+    param([Parameter(Mandatory)][string]$Name)
+    $f = Join-Path (Join-Path (Get-WpdConfig).SitesRoot $Name) 'docker-compose.yml'
+    if ((Test-Path -LiteralPath $f -PathType Leaf) -and (Select-String -LiteralPath $f -Pattern '(?m)^\s+- themes:/var/www/html/wp-content/themes\s*$' -List)) { 'volume' } else { 'bind' }
 }
 
 function New-RandomPassword {
@@ -121,11 +132,13 @@ function Assert-SiteExists {
 }
 
 function New-WpdSite {
-    param([Parameter(Mandatory)][string]$Name, [string]$Php = '8.3')
+    param([Parameter(Mandatory)][string]$Name, [string]$Php = '8.3', [string]$CodeMount)
     Assert-SiteName $Name
     if ($Php -notmatch '^\d{1,2}\.\d{1,2}\z') { throw "Invalid PHP version '$Php'. Use a version like 8.3." }
     Assert-DockerRunning
     $c = Get-WpdConfig
+    if (-not $CodeMount) { $CodeMount = $c.CodeMount }
+    if ($CodeMount -cnotin 'volume', 'bind') { throw "Invalid code storage '$CodeMount'. Use 'volume' or 'bind'." }
     if (-not (Invoke-Docker @('network', 'ls', '--filter', "name=^$($c.Network)$", '--format', '{{.Name}}'))) {
         throw "Shared network '$($c.Network)' not found. Run 'wpd setup' first."
     }
@@ -148,13 +161,14 @@ function New-WpdSite {
     try {
         Write-Host "Creating $Name ($url, PHP $Php)..."
         New-Item -ItemType Directory $dir -Force -ErrorAction Stop | Out-Null
-        foreach ($d in 'themes', 'plugins', 'mu-plugins') { New-Item -ItemType Directory (Join-Path $dir "wp-content/$d") -Force | Out-Null }
+        $codeDirs = if ($CodeMount -eq 'bind') { 'themes', 'plugins', 'mu-plugins' } else { , 'mu-plugins' }   # volume mode: themes and plugins live in Docker
+        foreach ($d in $codeDirs) { New-Item -ItemType Directory (Join-Path $dir "wp-content/$d") -Force | Out-Null }
         Copy-Item (Get-SiteTemplate 'wpd-mail.php') (Join-Path $dir 'wp-content/mu-plugins/wpd-mail.php')
         Write-SiteFile (Join-Path $dir 'php.ini') (Get-Content (Get-SiteTemplate 'php.ini') -Raw)
         Write-SiteFile (Join-Path $dir '.gitignore') ".wpd-credentials.txt`ndocker-compose.yml`n"
         Write-SiteFile (Join-Path $dir 'docker-compose.yml') (Format-SiteCompose @{
             Name = $Name; Tld = $c.Tld; Php = $Php; DbPassword = $dbPassword
-            Network = $c.Network; HttpsPort = $c.HttpsPort; Project = (Get-SiteProject $Name)
+            Network = $c.Network; HttpsPort = $c.HttpsPort; Project = (Get-SiteProject $Name); CodeMount = $CodeMount
         })
 
         # Per-site certificate (site name and mail host as SANs) in Traefik's watched folders.
@@ -256,7 +270,7 @@ function Remove-WpdSite {
     $certs = @(Get-SiteCertFiles $Name | Where-Object { Test-Path -LiteralPath $_ })
     if (-not (Test-Path -LiteralPath $dir) -and -not $o.Containers -and -not $o.Volumes -and -not $certs) { throw "No site named '$Name'." }
     $folderNote = if (-not (Test-Path -LiteralPath $dir)) { 'there is no site folder' }
-        elseif (Test-WpdSiteFolder $dir) { "the folder $dir including your themes, plugins and mu-plugins" }
+        elseif (Test-WpdSiteFolder $dir) { "the folder $dir and everything in it" }
         else { "Note: the folder $dir is NOT a wpd site, so it will be left alone" }
     if (-not $Force) {
         $q = "This will permanently delete site '$Name': its containers ($($o.Containers.Count)), its Docker volumes (WordPress core, uploads and the database: $($o.Volumes.Count)), its certificate files and $folderNote. This cannot be undone. Type y to delete [y/N]"

@@ -282,6 +282,23 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
         $script:safety | Should -Be 'imp|https://live.example.com'
         (Get-Content (Join-Path $env:WPD_SITES_ROOT 'imp/.wpd-credentials.txt') -Raw) | Should -Match 'Admin password: newpw'
     }
+    It 'volume mode copies themes and plugins into the Docker volumes, mu-plugins into the folder' {
+        Set-Content (Join-Path $env:WPD_SITES_ROOT 'imp/docker-compose.yml') "# Rendered by wpd`nx-wp-mounts: &wp-mounts`n  - core:/var/www/html`n  - themes:/var/www/html/wp-content/themes`n  - plugins:/var/www/html/wp-content/plugins`n"
+        Remove-Item (Join-Path $env:WPD_SITES_ROOT 'imp/wp-content/themes'), (Join-Path $env:WPD_SITES_ROOT 'imp/wp-content/plugins') -Recurse -Force
+        New-Item -ItemType Directory (Join-Path $script:content 'mu-plugins') -Force | Out-Null
+        Set-Content (Join-Path $script:content 'mu-plugins/m.php') '<?php'
+        Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads -AdminPassword 'newpw'
+        $site = Join-Path $env:WPD_SITES_ROOT 'imp/wp-content'
+        Test-Path (Join-Path $site 'themes') | Should -BeFalse
+        Test-Path (Join-Path $site 'plugins') | Should -BeFalse
+        Test-Path (Join-Path $site 'mu-plugins/m.php') | Should -BeTrue
+        $cp = $script:cp -join "`n"
+        $cp | Should -Match 'cp .*themes.*cid123:/var/www/html/wp-content/themes/'
+        $cp | Should -Match 'cp .*plugins.*cid123:/var/www/html/wp-content/plugins/'
+        $dk = $script:dk -join "`n"
+        $dk | Should -Match 'chown -R www-data:www-data /var/www/html/wp-content/themes'
+        $dk | Should -Match 'chown -R www-data:www-data /var/www/html/wp-content/plugins'
+    }
     It 'skips uploads with -NoUploads' {
         Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads
         ($script:cp -join "`n") | Should -Not -Match 'uploads'
@@ -313,7 +330,7 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
 Describe 'Import-SiteContent integration (real Docker, alternate ports)' -Tag Integration -Skip:(-not $env:WPD_INTEGRATION) {
     BeforeAll {
         $script:keep = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE', 'WPD_CODE_MOUNT') {
             $script:keep[$n] = [Environment]::GetEnvironmentVariable($n)
         }
         $base = if ($env:WPD_INT_BASE) { $env:WPD_INT_BASE } else { [IO.Path]::GetTempPath() }
@@ -321,7 +338,7 @@ Describe 'Import-SiteContent integration (real Docker, alternate ports)' -Tag In
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
     }
     AfterAll {
         foreach ($proj in 'wpdtest-srcsite', 'wpdtest-dstsite', 'wpdtest-dstnoup') {

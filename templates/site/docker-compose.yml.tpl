@@ -17,12 +17,13 @@ x-wp-env: &wp-env
     define('WP_DEBUG_DISPLAY', false);
     define('DISABLE_WP_CRON', true);
 
-# Core and uploads live in Docker volumes (fast); only code folders are bind-mounted so you can edit them.
+# Core, uploads and (by default on Docker Desktop) themes and plugins live in Docker volumes, which are fast.
+# With --bind-code, themes and plugins are bind-mounted from ./wp-content so you can edit them from the host.
 x-wp-mounts: &wp-mounts
   - core:/var/www/html
   - uploads:/var/www/html/wp-content/uploads
-  - ./wp-content/themes:/var/www/html/wp-content/themes
-  - ./wp-content/plugins:/var/www/html/wp-content/plugins
+  - {{ThemesMount}}:/var/www/html/wp-content/themes
+  - {{PluginsMount}}:/var/www/html/wp-content/plugins
   - ./wp-content/mu-plugins:/var/www/html/wp-content/mu-plugins
   - ./php.ini:/usr/local/etc/php/conf.d/wpd.ini:ro
 
@@ -98,7 +99,7 @@ services:
 volumes:
   core:
   uploads:
-  dbdata:
+{{CodeVolumes}}  dbdata:
 
 networks:
   web:

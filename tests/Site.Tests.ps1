@@ -8,7 +8,7 @@ BeforeAll {
 
 Describe 'Format-SiteCompose' {
     BeforeAll {
-        $script:out = Format-SiteCompose @{ Name = 'acme'; Tld = 'test'; Php = '8.2'; DbPassword = 'Pw12345' }
+        $script:out = Format-SiteCompose @{ Name = 'acme'; Tld = 'test'; Php = '8.2'; DbPassword = 'Pw12345'; CodeMount = 'bind' }
     }
     It 'routes the site host through Traefik' {
         $script:out | Should -Match ([regex]::Escape('Host(`acme.test`)'))
@@ -20,6 +20,19 @@ Describe 'Format-SiteCompose' {
         }
         $script:out | Should -Not -Match '\./wp-content:'
         $script:out | Should -Not -Match '(?m)^\s+- \.:'
+    }
+    It 'keeps themes and plugins in named volumes in volume mode, with only mu-plugins and php.ini shared' {
+        $v = Format-SiteCompose @{ Name = 'acme'; Tld = 'test'; Php = '8.2'; DbPassword = 'Pw12345'; CodeMount = 'volume' }
+        $v | Should -Match '(?m)^\s+- themes:/var/www/html/wp-content/themes$'
+        $v | Should -Match '(?m)^\s+- plugins:/var/www/html/wp-content/plugins$'
+        $v | Should -Match '(?m)^  themes:$'
+        $v | Should -Match '(?m)^  plugins:$'
+        $v | Should -Not -Match '\./wp-content/(themes|plugins)'
+        $v | Should -Match ([regex]::Escape('./wp-content/mu-plugins:/var/www/html/wp-content/mu-plugins'))
+        $script:out | Should -Not -Match '(?m)^  themes:$'
+    }
+    It 'rejects an unknown code storage mode' {
+        { Format-SiteCompose @{ Name = 'acme'; Tld = 'test'; Php = '8.2'; DbPassword = 'x'; CodeMount = 'nfs' } } | Should -Throw '*CodeMount*'
     }
     It 'keeps core and uploads in named volumes' {
         $script:out | Should -Match '(?m)^\s+- core:/var/www/html$'
@@ -76,7 +89,7 @@ Describe 'Format-SiteCompose' {
 Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
     BeforeEach {
         $script:saved = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE', 'WPD_CODE_MOUNT') {
             $script:saved[$n] = [Environment]::GetEnvironmentVariable($n)
             [Environment]::SetEnvironmentVariable($n, $null)
         }
@@ -122,8 +135,24 @@ Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
     }
 
     Context 'New-WpdSite' {
+        It 'volume mode creates only the mu-plugins folder and renders themes and plugins as Docker volumes' {
+            $r = New-WpdSite smoke -CodeMount volume
+            Test-Path (Join-Path $r.Path 'wp-content/mu-plugins/wpd-mail.php') | Should -BeTrue
+            Test-Path (Join-Path $r.Path 'wp-content/themes') | Should -BeFalse
+            Test-Path (Join-Path $r.Path 'wp-content/plugins') | Should -BeFalse
+            Get-SiteCodeMount 'smoke' | Should -Be 'volume'
+        }
+        It 'rejects an unknown code storage mode before creating anything' {
+            { New-WpdSite smoke -CodeMount nfs } | Should -Throw '*volume*bind*'
+            Test-Path (Join-Path $env:WPD_SITES_ROOT 'smoke') | Should -BeFalse
+        }
+        It 'bind mode keeps the shared themes and plugins folders' {
+            $r = New-WpdSite smoke -CodeMount bind
+            Test-Path (Join-Path $r.Path 'wp-content/themes') | Should -BeTrue
+            Get-SiteCodeMount 'smoke' | Should -Be 'bind'
+        }
         It 'creates folder, certs, credentials and returns the documented shape' {
-            $r = New-WpdSite smoke -Php 8.2
+            $r = New-WpdSite smoke -Php 8.2 -CodeMount bind
             $r.Name | Should -Be 'smoke'
             $r.Url | Should -Be 'https://smoke.test'
             $r.Path | Should -Be (Join-Path $env:WPD_SITES_ROOT 'smoke')
@@ -378,7 +407,7 @@ Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
 Describe 'Site integration (real Docker, alternate ports)' -Tag Integration -Skip:(-not $env:WPD_INTEGRATION) {
     BeforeAll {
         $script:keep = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE', 'WPD_CODE_MOUNT') {
             $script:keep[$n] = [Environment]::GetEnvironmentVariable($n)
         }
         $base = if ($env:WPD_INT_BASE) { $env:WPD_INT_BASE } else { [IO.Path]::GetTempPath() }
@@ -386,7 +415,7 @@ Describe 'Site integration (real Docker, alternate ports)' -Tag Integration -Ski
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
         $script:curl = { param([string[]]$a) & curl.exe --silent --show-error --ssl-no-revoke --resolve 'smoke.test:8443:127.0.0.1' @a }
     }
     AfterAll {

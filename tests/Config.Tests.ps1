@@ -7,7 +7,7 @@ BeforeAll {
 Describe 'Get-WpdConfig' {
     BeforeEach {
         $script:saved = @{}
-        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE') {
+        foreach ($n in 'WPD_HOME', 'WPD_SITES_ROOT', 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT', 'WPD_INFRA_PREFIX', 'WPD_HOSTS_FILE', 'WPD_CODE_MOUNT') {
             $script:saved[$n] = [Environment]::GetEnvironmentVariable($n)
             [Environment]::SetEnvironmentVariable($n, $null)
         }
@@ -29,6 +29,16 @@ Describe 'Get-WpdConfig' {
         New-Item -ItemType Directory $env:WPD_HOME | Out-Null
         '{"SitesRoot":"Y:\\fromfile"}' | Set-Content (Join-Path $env:WPD_HOME 'config.json')
         (Get-WpdConfig).SitesRoot | Should -Be 'Y:\fromfile'
+    }
+    It 'CodeMount: platform default, config.json and env override it, bad values are rejected' {
+        (Get-WpdConfig).CodeMount | Should -Be (Get-DefaultCodeMount)
+        New-Item -ItemType Directory $env:WPD_HOME | Out-Null
+        '{"CodeMount":"bind"}' | Set-Content (Join-Path $env:WPD_HOME 'config.json')
+        (Get-WpdConfig).CodeMount | Should -Be 'bind'
+        $env:WPD_CODE_MOUNT = 'volume'
+        (Get-WpdConfig).CodeMount | Should -Be 'volume'
+        $env:WPD_CODE_MOUNT = 'nfs'
+        { Get-WpdConfig } | Should -Throw '*volume*bind*'
     }
     It 'exposes Tld, Network and InfraRoot' {
         $c = Get-WpdConfig

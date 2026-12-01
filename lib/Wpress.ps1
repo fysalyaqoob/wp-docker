@@ -183,7 +183,8 @@ function Import-Wpress {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$File,
         [string]$OldUrl,
-        [switch]$NoUploads
+        [switch]$NoUploads,
+        [string]$CodeMount
     )
     Assert-SiteName $Name
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "File not found: $File" }
@@ -201,7 +202,8 @@ function Import-Wpress {
         Convert-SqlPrefixToken $x.DatabasePath $sql 'wp_'
         Remove-Item -LiteralPath $x.DatabasePath -Force
 
-        $site = New-WpdSite $Name
+        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }
+        $site = New-WpdSite $Name @nw
         $created = $true
         Import-SiteContent -Name $Name -ContentDir (Join-Path $work 'content') -SqlFile $sql -OldUrl $x.OldUrl -NoUploads:$NoUploads -AdminPassword $site.AdminPassword -Activation $x.Activation
         $keep = $true

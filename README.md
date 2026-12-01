@@ -115,9 +115,18 @@ If another web server holds 80/443, `setup` and `doctor` name it. For a recogniz
 
 Sites root, first match wins: env `WPD_SITES_ROOT`, then `SitesRoot` in `~/.wpd/config.json`, then the default `~/Sites`. `setup` asks once and writes the config file. Each site is a folder `<sites root>/<name>`.
 
-## Layout (hybrid) and why
+## Layout and why
 
-WordPress core, uploads and the database live in Docker volumes. Only `wp-content/themes`, `plugins` and `mu-plugins` are on disk (bind-mounted) so you can edit them in your editor. Reason: measured on Windows, a full bind mount from a Windows drive was about 15x to 40x slower than a Docker volume (front page about 2 to 4 s versus about 0.07 s). See `docs/spike-notes.md`.
+WordPress core, uploads and the database live in Docker volumes. Reason: measured on Windows, a full bind mount from a Windows drive was about 15x to 40x slower than a Docker volume (front page about 2 to 4 s versus about 0.07 s). See `docs/spike-notes.md`.
+
+Themes and plugins are the part that is configurable (`CodeMount`):
+
+| Setting | Where themes and plugins live | Use it when |
+|--|--|--|
+| `volume` (default on Windows and macOS) | A Docker volume. Only `wp-content/mu-plugins` (the mail-routing file) is in the site folder. | You want a fast site. A real Divi + WooCommerce site with 20 plugins took about 15 s per page from a shared folder and about 0.9 s from a volume. |
+| `bind` (default on Linux, or `--bind-code` on one site) | The site folder, `wp-content/themes` and `plugins`, so you can edit them in your editor. | You develop theme or plugin code from the host. On Windows and macOS expect a slow site with many plugins. |
+
+Choose per site with `--bind-code` on `new` / `clone`, or for every new site with env `WPD_CODE_MOUNT=bind|volume` or `CodeMount` in `~/.wpd/config.json` (env wins). An existing site keeps the mode in its own `docker-compose.yml`. In `volume` mode, edit code with `docker compose cp` or inside the container (`docker compose exec wordpress ...` from the site folder); plugin and theme installs from wp-admin work as usual.
 
 Tip (optional): Docker Desktop keeps its disk image on C: by default. To move it: Docker Desktop > Settings > Resources > Advanced > Disk image location.
 

@@ -1,5 +1,12 @@
 # The only OS-specific file. Branch on $IsWindows/$IsMacOS here and nowhere else.
 
+function Get-DefaultCodeMount {
+    # Where themes and plugins live. Docker Desktop (Windows, macOS) reads a shared host folder about 20 ms per file,
+    # which made a real site with 20 plugins take 15 s per page (0.9 s from a Docker volume), so volumes are the default
+    # there. Native Linux bind mounts are fast, and keeping the folder editable from the host is worth more.
+    if ($IsLinux) { 'bind' } else { 'volume' }
+}
+
 function Get-DefaultSitesRoot {
     Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Sites'
 }
