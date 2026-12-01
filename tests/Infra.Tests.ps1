@@ -330,6 +330,9 @@ Describe 'Initialize-Infra branches (everything mocked)' {
 
 Describe 'Test-Infra (unit, everything mocked)' {
     BeforeEach {
+        # Ports are asserted as 80/443/53, so a user-level WPD_*_PORT (for example WPD_DNS_PORT=5354) must not leak in.
+        $script:portEnv = @{}
+        foreach ($n in 'WPD_HTTP_PORT', 'WPD_HTTPS_PORT', 'WPD_DNS_PORT') { $script:portEnv[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
         Mock Assert-DockerRunning { }
         Mock Get-PortHolder { $null }
         Mock Get-MkcertPath { 'mkcert' }
@@ -337,6 +340,7 @@ Describe 'Test-Infra (unit, everything mocked)' {
         Mock Test-TestDns { $true }
         Mock Invoke-Docker { 'true' }
     }
+    AfterEach { foreach ($n in $script:portEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $script:portEnv[$n]) } }
     It 'is all Ok on a healthy machine' {
         (Test-Infra | Where-Object { -not $_.Ok }).Count | Should -Be 0
     }
