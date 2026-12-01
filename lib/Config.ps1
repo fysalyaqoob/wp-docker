@@ -16,14 +16,19 @@ function Get-WpdConfig {
     # SitesRoot precedence: env WPD_SITES_ROOT, ~/.wpd/config.json, default.
     $wpdHome = Get-WpdHome
     $root = $env:WPD_SITES_ROOT
-    if (-not $root) {
+    $codeMount = $env:WPD_CODE_MOUNT
+    if (-not $root -or -not $codeMount) {
         $file = Join-Path $wpdHome 'config.json'
         if (Test-Path $file) {
-            try { $root = (Get-Content $file -Raw | ConvertFrom-Json -ErrorAction Stop).SitesRoot }
+            try { $json = Get-Content $file -Raw | ConvertFrom-Json -ErrorAction Stop }
             catch { throw "Cannot read $file (invalid JSON). Fix it or delete it and run 'wpd setup' again." }
+            if (-not $root) { $root = $json.SitesRoot }
+            if (-not $codeMount) { $codeMount = $json.CodeMount }
         }
     }
     if (-not $root) { $root = Get-DefaultSitesRoot }
+    if (-not $codeMount) { $codeMount = Get-DefaultCodeMount }
+    if ($codeMount -cnotin 'volume', 'bind') { throw "Invalid code storage '$codeMount' (WPD_CODE_MOUNT or CodeMount in config.json). Use 'volume' or 'bind'." }
     $prefix = if ($env:WPD_INFRA_PREFIX) { $env:WPD_INFRA_PREFIX } else { 'wpd' }
     # Same shape as a site name (no "_"), so Traefik names built from it cannot collide.
     if ($prefix -cnotmatch '^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?\z') {
@@ -31,6 +36,7 @@ function Get-WpdConfig {
     }
     @{
         SitesRoot  = $root
+        CodeMount   = $codeMount
         Tld         = 'test'
         InfraPrefix = $prefix
         Network     = "$prefix-net"

@@ -113,10 +113,15 @@ function Import-SiteContent {
     $null = Get-UrlReplacements $OldUrl (Get-SiteUrl $Name)   # validates the URL before anything is changed
     $dir = Join-Path (Get-WpdConfig).SitesRoot $Name
 
+    # Themes and plugins go into the site's Docker volumes (docker cp streams a tar, so it is fast) when the site keeps
+    # them there; otherwise, and always for mu-plugins, they are copied into the shared site folder.
+    $mode = Get-SiteCodeMount $Name
+    $toVolume = @()
     Write-Host 'Copying themes, plugins and mu-plugins...'
     foreach ($d in 'themes', 'plugins', 'mu-plugins') {
         $from = Join-Path $ContentDir $d
         if (-not (Test-Path -LiteralPath $from -PathType Container)) { continue }
+        if ($mode -eq 'volume' -and $d -ne 'mu-plugins') { $toVolume += $d; continue }
         $to = Join-Path $dir "wp-content/$d"
         New-Item -ItemType Directory $to -Force | Out-Null
         foreach ($item in Get-ChildItem -LiteralPath $from -Force) { Copy-Item -LiteralPath $item.FullName -Destination $to -Recurse -Force }
@@ -124,6 +129,11 @@ function Import-SiteContent {
 
     $cid = (Invoke-SiteCompose $Name @('ps', '-q', 'wordpress') | Select-Object -First 1)
     if (-not $cid) { throw "The WordPress container of '$Name' is not running." }
+    foreach ($d in $toVolume) {
+        Write-Host "Copying $d into the site's Docker volume (this can take a few minutes for large sites)..."
+        Invoke-Docker @('cp', "$(Join-Path $ContentDir $d)$([IO.Path]::DirectorySeparatorChar).", "${cid}:/var/www/html/wp-content/$d/") | Out-Null
+        Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'chown', '-R', 'www-data:www-data', "/var/www/html/wp-content/$d") | Out-Null
+    }
     $uploads = Join-Path $ContentDir 'uploads'
     if (-not $NoUploads -and (Test-Path -LiteralPath $uploads -PathType Container)) {
         Write-Host 'Copying uploads into the uploads volume...'
@@ -176,7 +186,8 @@ function Import-LiveSite {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$RemotePath,
-        [switch]$NoUploads
+        [switch]$NoUploads,
+        [string]$CodeMount
     )
     Assert-SiteName $Name
     Assert-SshTarget $Target
@@ -219,7 +230,8 @@ function Import-LiveSite {
         Remove-Item -LiteralPath $tgz -Force
 
         # Pulled and unpacked; only now is anything created locally.
-        $site = New-WpdSite $Name
+        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }
+        $site = New-WpdSite $Name @nw
         $created = $true
         Import-SiteContent -Name $Name -ContentDir $content -SqlFile $sql -OldUrl $url -NoUploads:$NoUploads -AdminPassword $site.AdminPassword
         $keep = $true

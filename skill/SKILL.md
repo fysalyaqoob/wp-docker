@@ -15,9 +15,9 @@ Run `wpd doctor` before anything else. It prints `[ ok ]` or `[FAIL]` per check 
 
 | Command | Use |
 |--|--|
-| `wpd new <name> [--php 8.3]` | New site. Prints the admin login once. |
-| `wpd clone <name> --ssh <user@host\|alias> --path </remote/wordpress/folder> [--no-uploads]` | Clone a live site over SSH (key or agent login, WP-CLI needed on the server). Not verified against a real server. |
-| `wpd clone <name> --wpress <file> [--old-url https://live.example.com] [--no-uploads]` | Clone from a .wpress backup. No plugin or license needed. |
+| `wpd new <name> [--php 8.3] [--bind-code]` | New site. Prints the admin login once. |
+| `wpd clone <name> --ssh <user@host\|alias> --path </remote/wordpress/folder> [--no-uploads] [--bind-code]` | Clone a live site over SSH (key or agent login, WP-CLI needed on the server). Not verified against a real server. |
+| `wpd clone <name> --wpress <file> [--old-url https://live.example.com] [--no-uploads] [--bind-code]` | Clone from a .wpress backup. No plugin or license needed. |
 | `wpd up <name>` / `wpd down <name>` | Start or stop a site. Data is kept. |
 | `wpd list` | Sites and whether they run. |
 | `wpd rm <name>` | Delete a site: containers, volumes, certs and folder. Asks first. |
@@ -34,7 +34,7 @@ Run `wpd doctor` before anything else. It prints `[ ok ]` or `[FAIL]` per check 
 ## New site
 
 1. `wpd doctor`, fix anything failing (relay fixes).
-2. `wpd new <name>`. Tell the user the URL and admin login it printed. Site folder holds only `wp-content/themes`, `plugins`, `mu-plugins`; core, uploads and database live in Docker volumes.
+2. `wpd new <name>`. Tell the user the URL and admin login it printed. By default (Windows and macOS) the site folder holds only `wp-content/mu-plugins`; core, uploads, themes, plugins and the database live in Docker volumes, which keeps pages fast (a shared themes/plugins folder made a 20-plugin site take about 15 s per page). `--bind-code` (or `WPD_CODE_MOUNT=bind`) puts `wp-content/themes` and `plugins` in the site folder so the user can edit them from the host, at the cost of speed on Docker Desktop. If a site is slow (seconds per page, PHP time spent loading plugins), check `docker-compose.yml`: themes and plugins mounted from `./wp-content/...` is the cause.
 
 ## Clone
 
