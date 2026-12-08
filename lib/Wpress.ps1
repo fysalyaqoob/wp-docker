@@ -135,13 +135,15 @@ function Restore-SiteActivation {
     # only for code that was actually copied into the site. Runs before the clone safety step, so risky plugins are
     # still deactivated afterwards. Options are written directly (no activation hooks), as AI1WM's importer does.
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][object]$Activation)
-    $wc = Join-Path (Join-Path (Get-WpdConfig).SitesRoot $Name) 'wp-content'
+    # Ask the container what exists: by default themes and plugins live in Docker volumes, so the host folder is empty.
+    $inv = @((Invoke-SiteCompose $Name @('exec', '-T', 'wordpress', 'sh', '-c',
+        'cd /var/www/html/wp-content && find themes -mindepth 1 -maxdepth 1 -type d && find plugins -mindepth 1 -maxdepth 2 -type f -name "*.php"') | Out-String) -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $t = $Activation.Template; $s = $Activation.Stylesheet
-    if ($t -and -not ((Test-Path -LiteralPath (Join-Path $wc "themes/$t") -PathType Container) -and (Test-Path -LiteralPath (Join-Path $wc "themes/$s") -PathType Container))) {
+    if ($t -and -not (($inv -contains "themes/$t") -and ($inv -contains "themes/$s"))) {
         Write-Warning "The backup's theme ($s) is not in the archive; the theme was left unset."
         $t = ''; $s = ''
     }
-    $plugins = @($Activation.Plugins | Where-Object { Test-Path -LiteralPath (Join-Path $wc "plugins/$_") -PathType Leaf })
+    $plugins = @($Activation.Plugins | Where-Object { $inv -contains "plugins/$_" })
     $missing = @($Activation.Plugins | Where-Object { $plugins -notcontains $_ })
     if ($missing) { Write-Warning "Not activated (plugin files missing from the archive): $($missing -join ', ')" }
     if (-not $t -and -not $plugins) { return }
