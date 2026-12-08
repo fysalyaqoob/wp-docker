@@ -153,7 +153,7 @@ function Import-SiteContent {
         # The mysql client directly, not `wp db import`: WP-CLI queries the server first without passing --skip-ssl and fails (verified).
         # The password stays in the container's own environment (MYSQL_PWD), never in a host-side argument.
         Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'sh', '-c',
-            'MYSQL_PWD="$WORDPRESS_DB_PASSWORD" mysql --skip-ssl -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" < wpd-import.sql') | Out-Null
+            'MYSQL_PWD="$WORDPRESS_DB_PASSWORD" mysql --skip-ssl --init-command="SET FOREIGN_KEY_CHECKS=0" -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" < wpd-import.sql') | Out-Null
     } finally {
         try { Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'rm', '-f', '/var/www/html/wpd-import.sql') | Out-Null } catch { Write-Warning "Could not delete the temporary dump in the container: $($_.Exception.Message)" }
     }

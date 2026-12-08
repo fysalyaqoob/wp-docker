@@ -145,7 +145,11 @@ Describe 'Restore-SiteActivation' {
         New-Item -ItemType Directory (Join-Path $wc 'themes/parent'), (Join-Path $wc 'themes/child'), (Join-Path $wc 'plugins/here') -Force | Out-Null
         Set-Content (Join-Path $wc 'plugins/here/here.php') '<?php'
         $script:act = $null
-        Mock Invoke-SiteCompose { $script:act = $env:WPD_ACT | ConvertFrom-Json; "wpd-theme`nwpd-plugins" }
+        # The container is the source of truth (themes/plugins live in Docker volumes), so the inventory comes from an exec call.
+        Mock Invoke-SiteCompose {
+            if ($ComposeArgs -contains 'exec') { "themes/parent`nthemes/child`nplugins/here/here.php"; return }
+            $script:act = $env:WPD_ACT | ConvertFrom-Json; "wpd-theme`nwpd-plugins"
+        }
     }
     AfterEach { $env:WPD_SITES_ROOT = $script:e0 }
     It 'passes only code that exists in the site and clears the env var' {
@@ -161,7 +165,7 @@ Describe 'Restore-SiteActivation' {
     }
     It 'does nothing when neither theme nor plugins are present' {
         Restore-SiteActivation s1 ([pscustomobject]@{ Template = 'none'; Stylesheet = 'none'; Plugins = @('gone/gone.php') }) -WarningAction SilentlyContinue 6>$null
-        Should -Invoke Invoke-SiteCompose -Times 0
+        Should -Invoke Invoke-SiteCompose -Times 0 -ParameterFilter { $ComposeArgs -contains 'run' }
     }
 }
 
