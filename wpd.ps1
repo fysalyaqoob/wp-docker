@@ -12,9 +12,9 @@ Usage: wpd <command> [args]
   up|down <name>           start / stop a site (data is kept)
   list                     show sites and whether they run
   rm <name> [--force]      delete a site (asks first unless --force)
-  clone <name> --ssh <user@host|alias> --path </remote/wordpress/folder> [--no-uploads] [--bind-code]
+  clone <name> --ssh <user@host|alias> --path </remote/wordpress/folder> [--php 8.3] [--no-uploads] [--bind-code]
                            clone a live site over SSH (key or agent login, remote WP-CLI needed; untested against a real server)
-  clone <name> --wpress <file> [--old-url https://live.example.com] [--no-uploads] [--bind-code]
+  clone <name> --wpress <file> [--old-url https://live.example.com] [--php 8.3] [--no-uploads] [--bind-code]
                            clone from an All-in-One WP Migration .wpress file (no plugin or license needed)
   --bind-code              keep themes and plugins in the site folder so you can edit them from the host. By default on
                            Windows and macOS they live in a Docker volume, which is much faster (see WPD_CODE_MOUNT)
@@ -39,15 +39,18 @@ function Read-SiteArgs {
 }
 
 function Read-CloneArgs {
-    # Returns @{ Name; Ssh; Path; Wpress; NoUploads } from "<name> --ssh <target> --path <dir> [--no-uploads] | --wpress <file>".
+    # Returns @{ Name; Ssh; Path; Wpress; OldUrl; Php; NoUploads; CodeMount } from "<name> --ssh <target> --path <dir> [--php 8.3] [--no-uploads] [--bind-code] | --wpress <file>".
     param([string[]]$Tokens)
-    $r = @{ Name = $null; Ssh = $null; Path = $null; Wpress = $null; OldUrl = $null; NoUploads = $false; CodeMount = $null }
+    $r = @{ Name = $null; Ssh = $null; Path = $null; Wpress = $null; OldUrl = $null; Php = $null; NoUploads = $false; CodeMount = $null }
     $Tokens = @($Tokens | Where-Object { $_ })
     for ($i = 0; $i -lt $Tokens.Count; $i++) {
         $t = $Tokens[$i]
-        if ($t -match '^--?(ssh|path|wpress|old-url)$') {
+        if ($t -match '^--?(ssh|path|wpress|old-url|php)$') {
             $i++
-            if ($i -ge $Tokens.Count) { throw "$t needs a value." }
+            if ($i -ge $Tokens.Count) {
+                if ($Matches[1] -eq 'php') { throw '--php needs a version, for example --php 8.3.' }
+                throw "$t needs a value."
+            }
             $key = if ($Matches[1] -eq 'old-url') { 'OldUrl' } else { (Get-Culture).TextInfo.ToTitleCase($Matches[1]) }
             $r[$key] = $Tokens[$i]
         }
@@ -95,11 +98,11 @@ switch ($Command) {
         $p = Read-CloneArgs $Rest
         if ($p.Wpress -and $p.Ssh) { throw 'Use either --ssh or --wpress, not both.' }
         if ($p.Wpress) {
-            if (-not $p.Name) { throw 'Usage: wpd clone <name> --wpress <file> [--old-url https://live.example.com] [--no-uploads]' }
-            $s = Import-Wpress -Name $p.Name -File $p.Wpress -OldUrl $p.OldUrl -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
+            if (-not $p.Name) { throw 'Usage: wpd clone <name> --wpress <file> [--old-url https://live.example.com] [--php 8.3] [--no-uploads] [--bind-code]' }
+            $s = Import-Wpress -Name $p.Name -File $p.Wpress -OldUrl $p.OldUrl -Php $p.Php -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
         } else {
-        if (-not $p.Name -or -not $p.Ssh -or -not $p.Path) { throw 'Usage: wpd clone <name> --ssh <user@host> --path </remote/wordpress/folder> [--no-uploads]' }
-        $s = Import-LiveSite -Name $p.Name -Target $p.Ssh -RemotePath $p.Path -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
+        if (-not $p.Name -or -not $p.Ssh -or -not $p.Path) { throw 'Usage: wpd clone <name> --ssh <user@host> --path </remote/wordpress/folder> [--php 8.3] [--no-uploads] [--bind-code]' }
+        $s = Import-LiveSite -Name $p.Name -Target $p.Ssh -RemotePath $p.Path -Php $p.Php -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
         }
         Write-Host ''
         Write-Host "Clone ready: $($s.Url)"

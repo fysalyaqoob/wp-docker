@@ -186,12 +186,14 @@ function Import-LiveSite {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$RemotePath,
+        [string]$Php,
         [switch]$NoUploads,
         [string]$CodeMount
     )
     Assert-SiteName $Name
     Assert-SshTarget $Target
     Assert-RemotePath $RemotePath
+    if ($Php -and $Php -notmatch '^\d{1,2}\.\d{1,2}\z') { throw "Invalid PHP version '$Php'. Use a version like 8.3." }
     $rp = if ($RemotePath.Length -gt 1) { $RemotePath.TrimEnd('/') } else { $RemotePath }
     $dir = Join-Path (Get-WpdConfig).SitesRoot $Name
     if (Test-Path -LiteralPath $dir) { throw "Site '$Name' already exists (folder $dir). Nothing was changed. Remove it with 'wpd rm $Name' or pick another name." }
@@ -230,7 +232,7 @@ function Import-LiveSite {
         Remove-Item -LiteralPath $tgz -Force
 
         # Pulled and unpacked; only now is anything created locally.
-        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }
+        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }; if ($Php) { $nw.Php = $Php }
         $site = New-WpdSite $Name @nw
         $created = $true
         Import-SiteContent -Name $Name -ContentDir $content -SqlFile $sql -OldUrl $url -NoUploads:$NoUploads -AdminPassword $site.AdminPassword

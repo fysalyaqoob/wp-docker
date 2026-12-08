@@ -185,10 +185,12 @@ function Import-Wpress {
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][string]$File,
         [string]$OldUrl,
+        [string]$Php,
         [switch]$NoUploads,
         [string]$CodeMount
     )
     Assert-SiteName $Name
+    if ($Php -and $Php -notmatch '^\d{1,2}\.\d{1,2}\z') { throw "Invalid PHP version '$Php'. Use a version like 8.3." }
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "File not found: $File" }
     $dir = Join-Path (Get-WpdConfig).SitesRoot $Name
     if (Test-Path -LiteralPath $dir) { throw "Site '$Name' already exists (folder $dir). Nothing was changed. Remove it with 'wpd rm $Name' or pick another name." }
@@ -204,7 +206,7 @@ function Import-Wpress {
         Convert-SqlPrefixToken $x.DatabasePath $sql 'wp_'
         Remove-Item -LiteralPath $x.DatabasePath -Force
 
-        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }
+        $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }; if ($Php) { $nw.Php = $Php }
         $site = New-WpdSite $Name @nw
         $created = $true
         Import-SiteContent -Name $Name -ContentDir (Join-Path $work 'content') -SqlFile $sql -OldUrl $x.OldUrl -NoUploads:$NoUploads -AdminPassword $site.AdminPassword -Activation $x.Activation

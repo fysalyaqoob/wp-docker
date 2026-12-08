@@ -20,4 +20,10 @@ Describe 'Read-CloneArgs' {
         $r.CodeMount | Should -Be 'bind'; $r.NoUploads | Should -BeTrue; $r.Wpress | Should -Be 'a.wpress'
         (Read-CloneArgs @('acme', '--wpress', 'a.wpress')).CodeMount | Should -BeNullOrEmpty
     }
+    It 'accepts --php for clones and rejects missing value' {
+        $r = Read-CloneArgs @('acme', '--wpress', 'a.wpress', '--php', '8.1')
+        $r.Php | Should -Be '8.1'
+        (Read-CloneArgs @('acme', '--wpress', 'a.wpress')).Php | Should -BeNullOrEmpty
+        { Read-CloneArgs @('acme', '--wpress', 'a.wpress', '--php') } | Should -Throw '*--php needs a version*'
+    }
 }

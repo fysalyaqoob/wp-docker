@@ -90,7 +90,7 @@ It asks before stopping any local web server or disabling anything. It installs 
   - macOS: `/etc/resolver/test` (sudo, once).
   - Windows with port 53 taken (Internet Connection Sharing, which Hyper-V and WSL keep restarting): set the user env var `WPD_DNS_PORT=5354` and run setup again. The NRPT rule cannot use another port, so each `wpd new` / `wpd clone` then adds `127.0.0.1 <name>.test mail.<name>.test # wpd:<name>` to the hosts file (one admin prompt per site) and `wpd rm` removes only that marked line.
 - Starts two shared containers: Traefik (HTTPS routing on 80/443) and dnsmasq (answers `.test`).
-- Offers (default no) to install the Claude skill to `~/.claude/skills/wpd/SKILL.md`.
+- Offers (default no) to install the agent skill to `~/.claude/skills/wpd/SKILL.md` and `~/.agents/skills/wpd/SKILL.md`.
 
 ### Port 80/443 conflicts
 
@@ -103,9 +103,9 @@ If another web server holds 80/443, `setup` and `doctor` name it. For a recogniz
 | `wpd setup` | One-time machine setup (above) | `wpd setup` |
 | `wpd doctor` | Checks everything, prints a fix for each failure | `wpd doctor` |
 | `wpd resume` | Restart a local server that setup stopped | `wpd resume` |
-| `wpd new <name> [--php 8.3]` | New site at `https://<name>.test`, prints admin login once | `wpd new acme` |
-| `wpd clone <name> --ssh <user@host\|alias> --path <dir> [--no-uploads]` | Clone a live site over SSH (needs key or agent login and WP-CLI on the server) | `wpd clone acme --ssh deploy@live.example.com --path /var/www/html` |
-| `wpd clone <name> --wpress <file> [--old-url <url>] [--no-uploads]` | Clone from an All-in-One WP Migration backup, no plugin or license needed | `wpd clone acme --wpress ~/backups/acme.wpress --old-url https://live.example.com` |
+| `wpd new <name> [--php 8.3] [--bind-code]` | New site at `https://<name>.test`, prints admin login once | `wpd new acme` |
+| `wpd clone <name> --ssh <user@host\|alias> --path <dir> [--php 8.3] [--no-uploads] [--bind-code]` | Clone a live site over SSH (needs key or agent login and WP-CLI on the server) | `wpd clone acme --ssh deploy@live.example.com --path /var/www/html` |
+| `wpd clone <name> --wpress <file> [--old-url <url>] [--php 8.3] [--no-uploads] [--bind-code]` | Clone from an All-in-One WP Migration backup, no plugin or license needed | `wpd clone acme --wpress ~/backups/acme.wpress --old-url https://live.example.com` |
 | `wpd up <name>` / `wpd down <name>` | Start or stop a site, data kept | `wpd down acme` |
 | `wpd list` | Sites and whether they run | `wpd list` |
 | `wpd rm <name> [--force]` | Delete containers, volumes, certs and folder; asks first unless `--force` | `wpd rm acme` |

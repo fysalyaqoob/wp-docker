@@ -193,12 +193,15 @@ function Initialize-Infra {
 }
 
 function Install-WpdSkill {
-    # Offer (default no) to copy skill/SKILL.md to ~/.claude/skills/wpd/SKILL.md.
+    # Offer (default no) to copy skill/SKILL.md to ~/.claude/skills/wpd and ~/.agents/skills/wpd.
     param([string]$HomeDir = $HOME)
-    $a = Read-Host 'Install the wpd Claude skill to ~/.claude/skills/wpd? [y/N]'
+    $a = Read-Host 'Install the wpd agent skill to ~/.claude/skills/wpd and ~/.agents/skills/wpd? [y/N]'
     if ($a -notmatch '^(y|yes)$') { return }
-    $dest = Join-Path $HomeDir '.claude/skills/wpd'
-    New-Item -ItemType Directory $dest -Force | Out-Null
-    Copy-Item (Join-Path $PSScriptRoot '../skill/SKILL.md') (Join-Path $dest 'SKILL.md') -Force
-    Write-Host "Skill installed to $dest."
+    $src = Join-Path $PSScriptRoot '../skill/SKILL.md'
+    foreach ($rel in '.claude/skills/wpd', '.agents/skills/wpd') {
+        $dest = Join-Path $HomeDir $rel
+        New-Item -ItemType Directory $dest -Force | Out-Null
+        Copy-Item $src (Join-Path $dest 'SKILL.md') -Force
+        Write-Host "Skill installed to $dest."
+    }
 }
