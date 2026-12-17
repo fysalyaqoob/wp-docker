@@ -275,6 +275,7 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
         $iConfig = $script:wp.FindIndex({ param($s) $s -like 'config set table_prefix zz_*' })
         $iConfig | Should -BeGreaterOrEqual 0
         ($script:dk -join "`n") | Should -Match 'run --rm -T wpcli sh -c MYSQL_PWD=.*mysql --skip-ssl .*< wpd-import.sql'
+        ($script:dk -join "`n") | Should -Match 'sed -i -E .*utf8mb4_0900_ai_ci/.*wpd-import.sql'
         # db clean needs the wp_ prefix still in place (WP-CLI refuses a site whose configured prefix has no tables).
         $script:wp.FindIndex({ param($s) $s -like 'eval*DROP TABLE*' }) | Should -BeLessThan $iConfig
         ($script:cp -join "`n") | Should -Match 'cp .*uploads.*cid123:/var/www/html/wp-content/uploads/'

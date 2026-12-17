@@ -150,6 +150,10 @@ function Import-SiteContent {
     Invoke-Docker @('cp', $SqlFile, "${cid}:/var/www/html/wpd-import.sql") | Out-Null
     try {
         Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'chmod', '644', '/var/www/html/wpd-import.sql') | Out-Null
+        # MySQL 8 dumps use utf8mb4_0900_* collations, which the site's MariaDB 10.11 rejects (ERROR 1273).
+        Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'sed', '-i', '-E',
+            '-e', 's/(COLLATE[= ])utf8mb4_0900_ai_ci/\1utf8mb4_unicode_520_ci/g', '-e', 's/(COLLATE[= ])utf8mb4_0900_[a-z_]+/\1utf8mb4_bin/g',
+            '/var/www/html/wpd-import.sql') | Out-Null
         # The mysql client directly, not `wp db import`: WP-CLI queries the server first without passing --skip-ssl and fails (verified).
         # The password stays in the container's own environment (MYSQL_PWD), never in a host-side argument.
         Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'sh', '-c',
