@@ -300,6 +300,24 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
         $dk | Should -Match 'chown -R www-data:www-data /var/www/html/wp-content/themes'
         $dk | Should -Match 'chown -R www-data:www-data /var/www/html/wp-content/plugins'
     }
+    It 'sets WP Engine mu-plugins aside and keeps the site''s own' {
+        $mu = Join-Path $script:content 'mu-plugins'
+        New-Item -ItemType Directory (Join-Path $mu 'wpengine-common') -Force | Out-Null
+        foreach ($f in 'mu-plugin.php', 'wpengine-common/plugin.php', 'wpe-cache-plugin.php', 'custom.php') { Set-Content (Join-Path $mu $f) '<?php' }
+        Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads
+        $site = Join-Path $env:WPD_SITES_ROOT 'imp'
+        (Get-ChildItem (Join-Path $site 'wp-content/mu-plugins')).Name | Should -Be 'custom.php'
+        Test-Path (Join-Path $site 'disabled-mu-plugins/mu-plugin.php') | Should -BeTrue
+        Test-Path (Join-Path $site 'disabled-mu-plugins/wpengine-common/plugin.php') | Should -BeTrue
+        Test-Path (Join-Path $site 'disabled-mu-plugins/wpe-cache-plugin.php') | Should -BeTrue
+    }
+    It 'keeps a generic mu-plugin.php when the site is not from WP Engine' {
+        New-Item -ItemType Directory (Join-Path $script:content 'mu-plugins') -Force | Out-Null
+        Set-Content (Join-Path $script:content 'mu-plugins/mu-plugin.php') '<?php'
+        Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads
+        Test-Path (Join-Path $env:WPD_SITES_ROOT 'imp/wp-content/mu-plugins/mu-plugin.php') | Should -BeTrue
+        Test-Path (Join-Path $env:WPD_SITES_ROOT 'imp/disabled-mu-plugins') | Should -BeFalse
+    }
     It 'skips uploads with -NoUploads' {
         Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads
         ($script:cp -join "`n") | Should -Not -Match 'uploads'

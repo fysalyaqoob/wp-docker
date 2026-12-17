@@ -137,6 +137,7 @@ After a clone, the site is made safe to poke at:
 - Outgoing mail goes to Mailpit (a local inbox container), not real recipients.
 - WP-Cron is off.
 - Known risky plugins (mail, payment, marketing automation) are deactivated, never deleted.
+- WP Engine's own must-use plugins (they crash off its servers) are moved to `disabled-mu-plugins` in the site folder, never deleted.
 - Search engines discouraged.
 - Live URLs are replaced everywhere, including inside serialized data. A final check scans the database for the live host. A warning means a leftover that is probably harmless (typically email addresses on the live domain). A failure means live URLs remain; the message says how to fix them with `wp search-replace`.
 
