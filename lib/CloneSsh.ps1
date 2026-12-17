@@ -91,6 +91,11 @@ function Clear-SiteDatabase {
         'global $wpdb; $wpdb->query("SET FOREIGN_KEY_CHECKS=0"); foreach ($wpdb->get_col("SHOW TABLES") as $t) { $wpdb->query("DROP TABLE IF EXISTS `$t`"); }') | Out-Null
 }
 
+# WP Engine's platform mu-plugins. They need constants that exist only on its servers (WPE_APIKEY) and fatal elsewhere.
+$script:WpeMuPlugins = @('mu-plugin.php', 'wpengine-common', 'wpengine-security-auditor.php',
+    'wpe-cache-plugin', 'wpe-cache-plugin.php', 'wpe-update-source-selector', 'wpe-update-source-selector.php',
+    'wpe-wp-sign-on-plugin', 'wpe-wp-sign-on-plugin.php', 'force-strong-passwords', 'slt-force-strong-passwords.php')
+
 function Import-SiteContent {
     # Puts live content into an existing, running wpd site. Independent of SSH (also used for .wpress).
     # ContentDir holds themes/, plugins/, mu-plugins/ and optionally uploads/ (WordPress core and wp-config.php are never
@@ -124,7 +129,16 @@ function Import-SiteContent {
         if ($mode -eq 'volume' -and $d -ne 'mu-plugins') { $toVolume += $d; continue }
         $to = Join-Path $dir "wp-content/$d"
         New-Item -ItemType Directory $to -Force | Out-Null
-        foreach ($item in Get-ChildItem -LiteralPath $from -Force) { Copy-Item -LiteralPath $item.FullName -Destination $to -Recurse -Force }
+        # Names like mu-plugin.php are generic, so they only count as WP Engine's when wpengine-common is there too.
+        $aside = @(if ($d -eq 'mu-plugins' -and (Test-Path -LiteralPath (Join-Path $from 'wpengine-common') -PathType Container)) { $script:WpeMuPlugins })
+        $off = Join-Path $dir 'disabled-mu-plugins'
+        if ($aside) {
+            New-Item -ItemType Directory $off -Force | Out-Null
+            Write-Host "Set aside WP Engine's own mu-plugins (they only run on its servers): $off"
+        }
+        foreach ($item in Get-ChildItem -LiteralPath $from -Force) {
+            Copy-Item -LiteralPath $item.FullName -Destination $(if ($aside -contains $item.Name) { $off } else { $to }) -Recurse -Force
+        }
     }
 
     $cid = (Invoke-SiteCompose $Name @('ps', '-q', 'wordpress') | Select-Object -First 1)
@@ -150,6 +164,10 @@ function Import-SiteContent {
     Invoke-Docker @('cp', $SqlFile, "${cid}:/var/www/html/wpd-import.sql") | Out-Null
     try {
         Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'chmod', '644', '/var/www/html/wpd-import.sql') | Out-Null
+        # MySQL 8 dumps use utf8mb4_0900_* collations, which the site's MariaDB 10.11 rejects (ERROR 1273).
+        Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'sed', '-i', '-E',
+            '-e', 's/(COLLATE[= ])utf8mb4_0900_ai_ci/\1utf8mb4_unicode_520_ci/g', '-e', 's/(COLLATE[= ])utf8mb4_0900_[a-z_]+/\1utf8mb4_bin/g',
+            '/var/www/html/wpd-import.sql') | Out-Null
         # The mysql client directly, not `wp db import`: WP-CLI queries the server first without passing --skip-ssl and fails (verified).
         # The password stays in the container's own environment (MYSQL_PWD), never in a host-side argument.
         Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'sh', '-c',
