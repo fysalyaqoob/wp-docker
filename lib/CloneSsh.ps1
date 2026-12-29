@@ -1,13 +1,7 @@
 # Clone a live WordPress site over SSH (Windows OpenSSH / macOS ssh, tar over ssh, remote WP-CLI).
 # Key or agent authentication only: ssh runs with BatchMode=yes, so it never prompts for a password, and host key
 # checking is left at ssh's default (an unknown host fails with a hint to run `ssh <target>` once and answer its prompt).
-# NOT verified against a real server (no live SSH test exists); the ssh calls are covered by mocks only.
-
-function ConvertTo-ShSingleQuoted {
-    # Safe for a POSIX remote shell: a single quote becomes '\''.
-    param([Parameter(Mandatory)][string]$Text)
-    "'" + $Text.Replace("'", "'\''") + "'"
-}
+# Verified by hand against an OpenSSH server in a container (Linux, GNU tar, WP-CLI); the automated tests mock the ssh calls.
 
 function Assert-SshTarget {
     # user@host or a host alias from ~/.ssh/config. No leading "-" (would be an ssh option), no spaces or shell characters.
@@ -96,6 +90,24 @@ $script:WpeMuPlugins = @('mu-plugin.php', 'wpengine-common', 'wpengine-security-
     'wpe-cache-plugin', 'wpe-cache-plugin.php', 'wpe-update-source-selector', 'wpe-update-source-selector.php',
     'wpe-wp-sign-on-plugin', 'wpe-wp-sign-on-plugin.php', 'force-strong-passwords', 'slt-force-strong-passwords.php')
 
+function Disable-BrokenMuPlugins {
+    # Host platforms ship mu-plugins that fatal off their servers, and WP-CLI cannot skip mu-plugins, so one of them breaks
+    # every later step. If WordPress does not load with the imported ones but does without them, they are moved to
+    # disabled-mu-plugins (never deleted); if it fails either way they were not the cause and go back.
+    param([Parameter(Mandatory)][string]$Name)
+    $dir = Join-Path (Get-WpdConfig).SitesRoot $Name
+    $mu = Join-Path $dir 'wp-content/mu-plugins'
+    $items = @(Get-ChildItem -LiteralPath $mu -Force -ErrorAction SilentlyContinue | Where-Object Name -ne 'wpd-mail.php')
+    if (-not $items) { return }
+    $loads = { try { (Invoke-SiteWpCli $Name @('eval', '--skip-plugins', '--skip-themes', 'echo "wpd-ok";') | Out-String) -match 'wpd-ok' } catch { $false } }
+    if (& $loads) { return }
+    $off = Join-Path $dir 'disabled-mu-plugins'
+    New-Item -ItemType Directory $off -Force | Out-Null
+    foreach ($i in $items) { Move-Item -LiteralPath $i.FullName -Destination $off -Force }
+    if (& $loads) { Write-Warning "WordPress does not load with the live site's mu-plugins, so they were moved to $off ($($items.Name -join ', ')). Move back the ones you need, one at a time."; return }
+    foreach ($i in $items) { Move-Item -LiteralPath (Join-Path $off $i.Name) -Destination $mu -Force }
+}
+
 function Import-SiteContent {
     # Puts live content into an existing, running wpd site. Independent of SSH (also used for .wpress).
     # ContentDir holds themes/, plugins/, mu-plugins/ and optionally uploads/ (WordPress core and wp-config.php are never
@@ -155,6 +167,8 @@ function Import-SiteContent {
         Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'chown', '-R', 'www-data:www-data', '/var/www/html/wp-content/uploads') | Out-Null
     }
 
+    Disable-BrokenMuPlugins $Name   # before the first WP-CLI call that would load them
+
     # The live tables may use another prefix; WordPress must read the ones being imported.
     # Order matters: db clean only works while the configured prefix (wp_) still has tables, so clean first.
     Write-Host "Importing the database (table prefix $prefix)..."
@@ -171,18 +185,23 @@ function Import-SiteContent {
         # The mysql client directly, not `wp db import`: WP-CLI queries the server first without passing --skip-ssl and fails (verified).
         # The password stays in the container's own environment (MYSQL_PWD), never in a host-side argument.
         Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'sh', '-c',
-            'MYSQL_PWD="$WORDPRESS_DB_PASSWORD" mysql --skip-ssl --init-command="SET FOREIGN_KEY_CHECKS=0" -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" < wpd-import.sql') | Out-Null
+            'MYSQL_PWD="$WORDPRESS_DB_PASSWORD" mysql --skip-ssl --max-allowed-packet=256M --init-command="SET FOREIGN_KEY_CHECKS=0" -h "$WORDPRESS_DB_HOST" -u "$WORDPRESS_DB_USER" "$WORDPRESS_DB_NAME" < wpd-import.sql') | Out-Null
     } finally {
         try { Invoke-SiteCompose $Name @('exec', '-T', '-u', 'root', 'wordpress', 'rm', '-f', '/var/www/html/wpd-import.sql') | Out-Null } catch { Write-Warning "Could not delete the temporary dump in the container: $($_.Exception.Message)" }
     }
 
     # From here the data is in; a failure keeps the site.
     try {
+        Disable-BrokenMuPlugins $Name   # again: some only crash with the live options in the database
         if ($AdminPassword) { Set-SiteAdminPassword $Name $AdminPassword }
         if ($Activation) { Restore-SiteActivation $Name $Activation }
-        try { Invoke-SiteWpCli $Name @('rewrite', 'flush', '--hard') | Out-Null } catch { Write-Warning "Permalinks were not flushed: $($_.Exception.Message)" }
         Write-Host 'Applying clone safety defaults...'
-        Set-CloneSafety -Name $Name -OldUrl $OldUrl
+        try { Set-CloneSafety -Name $Name -OldUrl $OldUrl }
+        finally {
+            # Both only matter for browsing. The flush must load plugins (custom post types), so it waits for the safety step.
+            try { Invoke-SiteWpCli $Name @('core', 'update-db', '--skip-plugins', '--skip-themes') | Out-Null } catch { Write-Warning "The WordPress database was not upgraded; wp-admin will offer it: $(Get-WpErrorLine $_.Exception.Message)" }
+            try { Invoke-SiteWpCli $Name @('rewrite', 'flush', '--hard') | Out-Null } catch { Write-Warning "Permalinks were not flushed (save Settings > Permalinks to fix). An active plugin or the theme may be crashing: $(Get-WpErrorLine $_.Exception.Message)" }
+        }
     } catch {
         $ex = [InvalidOperationException]::new("the clone was created but needs attention: $($_.Exception.Message)")
         $ex.Data['WpdImported'] = $true
@@ -244,7 +263,10 @@ function Import-LiveSite {
         $wc = ConvertTo-ShSingleQuoted "$rp/wp-content"
         Write-Host "Downloading wp-content ($($items.Replace(' ', ', '))); this can take a while..."
         $tgz = Join-Path $work 'content.tar.gz'
-        Invoke-WpdSsh $Target "cd $wc && l=''; for d in $items; do [ -d `"`$d`" ] && l=`"`$l `$d`"; done; tar czf - `$l" -OutFile $tgz | Out-Null
+        # tar exits 1 when a file changed while it was read, which is normal on a live site and leaves a usable archive.
+        $tar = Invoke-WpdSsh $Target "cd $wc || exit 3; l=''; for d in $items; do [ -d `"`$d`" ] && l=`"`$l `$d`"; done; tar czf - `$l" -OutFile $tgz -AllowFailure
+        if ($tar.ExitCode -eq 1 -and $tar.Stderr -match 'file changed as we read it|File removed before we read it') { Write-Warning "Some files changed on the server during the download: $("$($tar.Stderr)".Trim())" }
+        elseif ($tar.ExitCode -ne 0) { throw "Remote command failed (exit $($tar.ExitCode)): $("$($tar.Stderr)".Trim())" }
         $content = Join-Path $work 'content'
         Expand-WpdTar -Archive $tgz -Destination $content
         Remove-Item -LiteralPath $tgz -Force

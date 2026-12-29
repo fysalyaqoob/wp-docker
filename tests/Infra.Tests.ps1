@@ -389,7 +389,7 @@ Describe 'Infra integration (real Docker, alternate ports)' -Tag Integration -Sk
         New-Item -ItemType Directory $script:tmp | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '15354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
     }
     AfterAll {
         foreach ($c in 'wpdtest-traefik', 'wpdtest-dns') { & docker rm -f $c *> $null }

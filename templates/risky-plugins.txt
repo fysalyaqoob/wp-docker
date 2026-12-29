@@ -22,10 +22,18 @@ postmark-approved-wordpress-plugin
 wp-ses
 smtp-mailer
 gmail-smtp
+mailin
+wp-offload-ses
+sparkpost
 
 # Email marketing
 mailchimp-for-wp
 mailchimp-for-woocommerce
+activecampaign-subscription-forms
+constant-contact-forms
+official-mailerlite-sign-up-forms
+fluent-crm
+leadin
 
 # Caching and performance (tied to the live host)
 wp-rocket
@@ -33,9 +41,17 @@ w3-total-cache
 wp-super-cache
 wp-fastest-cache
 litespeed-cache
+sg-cachepress
+nitropack
 
 # Backups
 updraftplus
+backwpup
+blogvault-real-time-backup
+
+# Remote management (a clone would report to the live dashboard)
+worker
+mainwp-child
 
 # Premium variants and live-service connectors
 wp-mail-smtp-pro

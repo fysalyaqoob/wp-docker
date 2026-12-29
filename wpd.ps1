@@ -6,16 +6,18 @@ foreach ($f in 'Platform', 'Config', 'Docker', 'Infra', 'Doctor', 'Site', 'Safet
 
 $usage = @'
 Usage: wpd <command> [args]
-  setup | doctor | resume | new | clone | up | down | list | rm | help
+  setup | doctor | resume | new | clone | up | down | list | wp | rm | help
   new <name> [--php 8.3] [--bind-code]
                            create a WordPress site at https://<name>.test
   up|down <name>           start / stop a site (data is kept)
   list                     show sites and whether they run
+  wp <name> <args>         run WP-CLI in a site, for example: wpd wp acme plugin list
   rm <name> [--force]      delete a site (asks first unless --force)
   clone <name> --ssh <user@host|alias> --path </remote/wordpress/folder> [--php 8.3] [--no-uploads] [--bind-code]
-                           clone a live site over SSH (key or agent login, remote WP-CLI needed; untested against a real server)
+                           clone a live site over SSH (key or agent login, remote WP-CLI needed)
   clone <name> --wpress <file> [--old-url https://live.example.com] [--php 8.3] [--no-uploads] [--bind-code]
                            clone from an All-in-One WP Migration .wpress file (no plugin or license needed)
+  --php                    default 8.3; a .wpress clone uses the live site's version
   --bind-code              keep themes and plugins in the site folder so you can edit them from the host. By default on
                            Windows and macOS they live in a Docker volume, which is much faster (see WPD_CODE_MOUNT)
   clone: live URL replacement is a plain text replace, so https://live.com also rewrites inside https://live.com.au
@@ -90,6 +92,12 @@ switch ($Command) {
         if (-not $sites) { Write-Host "No sites yet. Create one with 'wpd new <name>'." }
         else { $sites | Format-Table Name, Url, Running -AutoSize | Out-String | Write-Host }
     }
+    'wp' {
+        $name, $wpArgs = $Rest
+        if (-not $name -or -not $wpArgs) { throw 'Usage: wpd wp <name> <wp-cli arguments>, for example: wpd wp acme plugin list' }
+        Invoke-SiteWpCliPassthrough $name $wpArgs
+        exit $LASTEXITCODE
+    }
     'rm' {
         $p = Read-SiteArgs $Rest
         Remove-WpdSite (Get-RequiredName $p 'rm') -Force:$p.Force
@@ -101,8 +109,8 @@ switch ($Command) {
             if (-not $p.Name) { throw 'Usage: wpd clone <name> --wpress <file> [--old-url https://live.example.com] [--php 8.3] [--no-uploads] [--bind-code]' }
             $s = Import-Wpress -Name $p.Name -File $p.Wpress -OldUrl $p.OldUrl -Php $p.Php -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
         } else {
-        if (-not $p.Name -or -not $p.Ssh -or -not $p.Path) { throw 'Usage: wpd clone <name> --ssh <user@host> --path </remote/wordpress/folder> [--php 8.3] [--no-uploads] [--bind-code]' }
-        $s = Import-LiveSite -Name $p.Name -Target $p.Ssh -RemotePath $p.Path -Php $p.Php -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
+            if (-not $p.Name -or -not $p.Ssh -or -not $p.Path) { throw 'Usage: wpd clone <name> --ssh <user@host> --path </remote/wordpress/folder> [--php 8.3] [--no-uploads] [--bind-code]' }
+            $s = Import-LiveSite -Name $p.Name -Target $p.Ssh -RemotePath $p.Path -Php $p.Php -NoUploads:$p.NoUploads -CodeMount $p.CodeMount
         }
         Write-Host ''
         Write-Host "Clone ready: $($s.Url)"

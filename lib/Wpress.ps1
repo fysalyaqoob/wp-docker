@@ -76,6 +76,7 @@ function Expand-Wpress {
                 $pb = [byte[]]::new([int]$size)
                 [void](Read-WpressBytes $fs $pb ([int]$size))
                 $pkgText = [Text.Encoding]::UTF8.GetString($pb)
+                Assert-WpressReadable $pkgText   # package.json comes first, so this fails before gigabytes are unpacked
             }
             elseif ($target) {
                 New-Item -ItemType Directory (Split-Path -Parent $target) -Force | Out-Null
@@ -109,7 +110,26 @@ function Expand-Wpress {
         if ($url) { Write-Warning 'package.json has no site URL; using the siteurl row of the database.' }
     }
     if (-not $url) { throw 'Could not determine the original site URL from the archive. Pass it with --old-url https://live.example.com.' }
-    [pscustomobject]@{ DatabasePath = $dbPath; FileCount = $count; OldUrl = $url.TrimEnd('/'); Activation = (Get-WpressActivation $pkgText) }
+    [pscustomobject]@{ DatabasePath = $dbPath; FileCount = $count; OldUrl = $url.TrimEnd('/'); Activation = (Get-WpressActivation $pkgText); Php = (Get-WpressPhp $pkgText) }
+}
+
+function Assert-WpressReadable {
+    # Encrypted and compressed exports store every entry encoded; unpacked as-is they would be garbage files.
+    param([string]$PackageText)
+    try { $pk = $PackageText | ConvertFrom-Json -ErrorAction Stop } catch { return }
+    if ($pk.Encrypted -eq $true) { throw 'This .wpress backup is encrypted with a password, which wpd cannot read. Export it again without encryption.' }
+    if ($pk.Compression.Enabled -eq $true) { throw "This .wpress backup is compressed ($($pk.Compression.Type)), which wpd cannot read. Export it again without compression." }
+}
+
+function Get-WpressPhp {
+    # The live site's PHP as "8.1", or $null when unknown or when no WordPress image is published for it.
+    param([string]$PackageText)
+    try { $v = "$(($PackageText | ConvertFrom-Json -ErrorAction Stop).PHP.Version)" } catch { return $null }
+    if ($v -notmatch '^(\d{1,2}\.\d{1,2})(\.|\z)') { return $null }
+    $short = $Matches[1]
+    if ($short -in '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5') { return $short }
+    Write-Warning "The backup comes from PHP $short, which wpd does not pick by itself. Using the default; pass --php to choose."
+    $null
 }
 
 function Get-WpressActivation {
@@ -166,10 +186,11 @@ function Restore-SiteActivation {
 function Convert-SqlPrefixToken {
     # Streams In to Out replacing SERVMASK_PREFIX_ with Prefix. The last token-length-1 characters of each chunk are held
     # back and prepended to the next one, so a token never straddles a chunk boundary unreplaced.
+    # Latin-1 on both sides maps every byte to one character and back, so data that is not valid UTF-8 survives.
     param([Parameter(Mandatory)][string]$InFile, [Parameter(Mandatory)][string]$OutFile, [Parameter(Mandatory)][string]$Prefix, [int]$ChunkSize = 1MB)
     $token = 'SERVMASK_PREFIX_'; $hold = $token.Length - 1
-    $rd = [IO.StreamReader]::new($InFile, [Text.UTF8Encoding]::new($false))
-    $wr = [IO.StreamWriter]::new($OutFile, $false, [Text.UTF8Encoding]::new($false))
+    $rd = [IO.StreamReader]::new($InFile, [Text.Encoding]::Latin1, $false)
+    $wr = [IO.StreamWriter]::new($OutFile, $false, [Text.Encoding]::Latin1)
     try {
         $chars = [char[]]::new($ChunkSize); $carry = ''
         while (($n = $rd.Read($chars, 0, $chars.Length)) -gt 0) {
@@ -206,6 +227,7 @@ function Import-Wpress {
         Convert-SqlPrefixToken $x.DatabasePath $sql 'wp_'
         Remove-Item -LiteralPath $x.DatabasePath -Force
 
+        if (-not $Php -and $x.Php) { $Php = $x.Php; Write-Host "Using PHP $Php, the live site's version (override with --php)." }
         $nw = @{}; if ($CodeMount) { $nw.CodeMount = $CodeMount }; if ($Php) { $nw.Php = $Php }
         $site = New-WpdSite $Name @nw
         $created = $true

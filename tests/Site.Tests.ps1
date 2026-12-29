@@ -374,13 +374,20 @@ Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
         }
     }
 
+    It 'Get-WpErrorLine picks the cause out of a noisy WP-CLI failure' {
+        Get-WpErrorLine "docker compose failed (exit 1):  Container x Running`nError: There has been a critical error.`n`nUncaught Error: Call to undefined function f() in /x.php:1`n#0 trace" | Should -Be 'Uncaught Error: Call to undefined function f() in /x.php:1'
+        Get-WpErrorLine "docker compose failed (exit 1): x`nError: Not found." | Should -Be 'Error: Not found.'
+        Get-WpErrorLine 'plain' | Should -Be 'plain'
+    }
+
     Context 'Get-WpdSites, Start-WpdSite, Stop-WpdSite' {
         BeforeEach {
             foreach ($n in 'one', 'two') {
                 New-Item -ItemType Directory (Join-Path $env:WPD_SITES_ROOT $n) | Out-Null
-                Set-Content (Join-Path $env:WPD_SITES_ROOT "$n/docker-compose.yml") 'x'
+                Set-Content (Join-Path $env:WPD_SITES_ROOT "$n/docker-compose.yml") '# Rendered by wpd'
             }
             New-Item -ItemType Directory (Join-Path $env:WPD_SITES_ROOT 'not-a-site') | Out-Null
+            Set-Content (Join-Path $env:WPD_SITES_ROOT 'not-a-site/docker-compose.yml') 'services: {}'
         }
         It 'lists only wpd sites and marks the running ones' {
             Mock Invoke-Docker { 'wpdtest-two' }
@@ -398,6 +405,7 @@ Describe 'site lifecycle (unit, Docker and mkcert mocked)' {
         }
         It 'up and down refuse unknown sites' {
             { Start-WpdSite nosuch } | Should -Throw '*No site*'
+            { Start-WpdSite 'not-a-site' } | Should -Throw '*No site*'   # someone else's compose project
             { Stop-WpdSite nosuch } | Should -Throw '*No site*'
         }
     }
@@ -415,7 +423,7 @@ Describe 'Site integration (real Docker, alternate ports)' -Tag Integration -Ski
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '15354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
         $script:curl = { param([string[]]$a) & curl.exe --silent --show-error --ssl-no-revoke --resolve 'smoke.test:8443:127.0.0.1' @a }
     }
     AfterAll {

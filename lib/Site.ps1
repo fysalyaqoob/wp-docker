@@ -67,6 +67,41 @@ function Invoke-SiteWpCli {
     Invoke-SiteCompose $Name (@('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'wp') + $WpArgs)
 }
 
+function ConvertTo-ShSingleQuoted {
+    # Safe for a POSIX shell: a single quote becomes '\''.
+    param([Parameter(Mandatory)][string]$Text)
+    "'" + $Text.Replace("'", "'\''") + "'"
+}
+
+function Get-WpErrorLine {
+    # The line that says what went wrong, out of a WP-CLI failure that also carries compose progress and a stack trace.
+    param([Parameter(Mandatory)][string]$Message)
+    $lines = @($Message -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $hit = foreach ($p in 'Uncaught |Fatal error', '^Error') { $lines | Where-Object { $_ -match $p } | Select-Object -First 1 }
+    if ($hit) { @($hit)[0] } else { $lines[-1] }
+}
+
+function Invoke-SiteWpCliEach {
+    # Several WP-CLI commands in ONE container, stopping at the first failure ("wpd-failed:<index>" in the error). Starting
+    # a container costs seconds on Docker Desktop, and a clone needs over 20 commands.
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][object[]]$Commands)
+    $i = 0
+    $lines = foreach ($c in $Commands) {
+        "wp $((@($c) | ForEach-Object { ConvertTo-ShSingleQuoted $_ }) -join ' ') || { echo wpd-failed:$i >&2; exit 1; }"; $i++
+    }
+    Invoke-SiteCompose $Name @('--profile', 'tools', 'run', '--rm', '-T', 'wpcli', 'sh', '-c', ($lines -join "`n"))
+}
+
+function Invoke-SiteWpCliPassthrough {
+    # `wpd wp`: output goes straight to the caller and the exit code is left in $LASTEXITCODE. Stdin is empty, so a
+    # WP-CLI confirmation prompt cancels instead of hanging (pass --yes).
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string[]]$WpArgs)
+    Assert-SiteExists $Name
+    Assert-DockerRunning
+    $file = Join-Path (Join-Path (Get-WpdConfig).SitesRoot $Name) 'docker-compose.yml'
+    $null | & docker compose --progress quiet -p (Get-SiteProject $Name) -f $file --profile tools run --rm -T wpcli wp @WpArgs
+}
+
 function Get-SiteCertFiles {
     param([Parameter(Mandatory)][string]$Name)
     $infra = (Get-WpdConfig).InfraRoot
@@ -128,7 +163,7 @@ function Assert-SiteExists {
     param([Parameter(Mandatory)][string]$Name)
     Assert-SiteName $Name
     $dir = Join-Path (Get-WpdConfig).SitesRoot $Name
-    if (-not (Test-Path -LiteralPath (Join-Path $dir 'docker-compose.yml'))) { throw "No site named '$Name' in $((Get-WpdConfig).SitesRoot)." }
+    if (-not (Test-WpdSiteFolder $dir)) { throw "No site named '$Name' in $((Get-WpdConfig).SitesRoot) (no compose file rendered by wpd)." }
 }
 
 function New-WpdSite {
@@ -235,7 +270,7 @@ function Get-WpdSites {
     if (-not (Test-Path -LiteralPath $c.SitesRoot)) { return @() }
     Assert-DockerRunning
     $running = @(Invoke-Docker @('ps', '--filter', 'label=com.docker.compose.service=wordpress', '--format', '{{.Label "com.docker.compose.project"}}'))
-    @(Get-ChildItem -LiteralPath $c.SitesRoot -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'docker-compose.yml') } | Sort-Object Name | ForEach-Object {
+    @(Get-ChildItem -LiteralPath $c.SitesRoot -Directory | Where-Object { Test-WpdSiteFolder $_.FullName } | Sort-Object Name | ForEach-Object {
         [pscustomobject]@{ Name = $_.Name; Url = (Get-SiteUrl $_.Name); Running = ($running -contains (Get-SiteProject $_.Name)) }
     })
 }
@@ -245,6 +280,7 @@ function Start-WpdSite {
     Assert-SiteExists $Name
     Assert-DockerRunning
     Invoke-SiteCompose $Name @('up', '-d') | Out-Null
+    Add-SiteHosts $Name   # the DNS port may have moved off 53 since the site was made; no-op when the line exists
     Write-Host "Started $Name at $(Get-SiteUrl $Name)"
 }
 

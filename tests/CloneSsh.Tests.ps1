@@ -106,7 +106,7 @@ Describe 'Get-SqlTablePrefix' {
 Describe 'Import-LiveSite (ssh/scp mocked at the Invoke-WpdProcess helper)' {
     BeforeEach {
         $script:calls = [System.Collections.Generic.List[object]]::new()
-        $script:hasWp = 0; $script:dumpExit = 0; $script:tarExit = 0; $script:rmExit = 0; $script:sshExit = 0
+        $script:hasWp = 0; $script:dumpExit = 0; $script:tarExit = 0; $script:tarErr = 'tar: broken pipe'; $script:rmExit = 0; $script:sshExit = 0
         $script:imported = $null; $script:cleaned = @(); $script:created = 0; $script:importThrow = $null
         Mock Assert-DockerRunning {}
         Mock Invoke-WpdProcess {
@@ -121,7 +121,7 @@ Describe 'Import-LiveSite (ssh/scp mocked at the Invoke-WpdProcess helper)' {
             elseif ($cmd -like 'cat *') { Copy-Item $script:sql $OutFile }
             elseif ($cmd -like '*tar czf*') {
                 $r.ExitCode = $script:tarExit
-                if ($script:tarExit) { [IO.File]::WriteAllBytes($OutFile, [byte[]](1, 2, 3)); $r.Stderr = 'tar: broken pipe' } else { Copy-Item $script:tgz $OutFile }
+                if ($script:tarExit) { [IO.File]::WriteAllBytes($OutFile, [byte[]](1, 2, 3)); $r.Stderr = $script:tarErr; if ($script:tarErr -like '*changed*') { Copy-Item $script:tgz $OutFile -Force } } else { Copy-Item $script:tgz $OutFile }
             }
             elseif ($cmd -like 'rm -f*') { $r.ExitCode = $script:rmExit }
             [pscustomobject]$r
@@ -154,7 +154,7 @@ Describe 'Import-LiveSite (ssh/scp mocked at the Invoke-WpdProcess helper)' {
         $dumpCmd = $cmds | Where-Object { $_ -like '*db export*' }
         $dumpCmd | Should -Match "^umask 077; wp --path='/var/www/live' db export '/tmp/wpd-[0-9a-f]{32}\.sql' --add-drop-table$"
         ($cmds | Where-Object { $_ -like 'cat *' }) | Should -Match "^cat '/tmp/wpd-[0-9a-f]{32}\.sql'$"
-        ($cmds | Where-Object { $_ -like '*tar czf*' }) | Should -Match "^cd '/var/www/live/wp-content' && .*tar czf - "
+        ($cmds | Where-Object { $_ -like '*tar czf*' }) | Should -Match "^cd '/var/www/live/wp-content' \|\| exit 3; .*tar czf - "
         ($cmds | Where-Object { $_ -like 'rm -f*' }) | Should -Match "^rm -f '/tmp/wpd-[0-9a-f]{32}\.sql'$"
         $script:imported.OldUrl | Should -Be 'https://live.example.com'
         $script:imported.Theme | Should -BeTrue
@@ -211,6 +211,12 @@ Describe 'Import-LiveSite (ssh/scp mocked at the Invoke-WpdProcess helper)' {
         $tmpOut = ($script:calls | Where-Object { $_.OutFile -and $_.Args[6] -like '*tar czf*' }).OutFile
         Test-Path (Split-Path $tmpOut) | Should -BeFalse
     }
+    It 'accepts tar exit 1 only when files changed during the read' {
+        $script:tarExit = 1; $script:tarErr = 'tar: uploads/x.log: file changed as we read it'
+        Import-LiveSite -Name 'acme' -Target 'host' -RemotePath '/x' -WarningVariable w 3>$null | Out-Null
+        $script:imported.Theme | Should -BeTrue
+        "$w" | Should -Match 'changed on the server'
+    }
     It 'removes the remote dump even when the export itself fails' {
         $script:dumpExit = 1
         { Import-LiveSite -Name 'acme' -Target 'host' -RemotePath '/x' } | Should -Throw '*dump failed*'
@@ -259,11 +265,11 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
         Remove-Item $script:content -Recurse -Force -ErrorAction SilentlyContinue
         Expand-WpdTar -Archive $script:tgz -Destination $script:content
         Mock Assert-SiteExists {}
-        Mock Invoke-SiteWpCli { $script:wp.Add(($WpArgs -join ' ')); if (($WpArgs -join ' ') -like 'user get*') { throw 'no such user' } }
+        Mock Invoke-SiteWpCli { $script:wp.Add(($WpArgs -join ' ')); if (($WpArgs -join ' ') -like '*wpd-ok*') { if (& $script:muFatal) { throw 'fatal' }; return 'wpd-ok' }; if (($WpArgs -join ' ') -like 'user get*') { throw 'no such user' } }
         Mock Invoke-SiteCompose { $script:dk.Add(($ComposeArgs -join ' ')); if ($ComposeArgs[0] -eq 'ps') { 'cid123' } }
         Mock Invoke-Docker { $script:cp.Add(($DockerArgs -join ' ')) }
         Mock Set-CloneSafety { $script:safety = "$Name|$OldUrl"; if ($script:safetyThrow) { throw $script:safetyThrow } }
-        $script:safetyThrow = $null
+        $script:safetyThrow = $null; $script:muFatal = { $false }
     }
     AfterEach { Remove-Item (Join-Path $env:WPD_SITES_ROOT 'imp') -Recurse -Force -ErrorAction SilentlyContinue }
 
@@ -311,6 +317,21 @@ Describe 'Import-SiteContent (docker and WP-CLI mocked)' {
         Test-Path (Join-Path $site 'disabled-mu-plugins/wpengine-common/plugin.php') | Should -BeTrue
         Test-Path (Join-Path $site 'disabled-mu-plugins/wpe-cache-plugin.php') | Should -BeTrue
     }
+    It 'moves mu-plugins aside when WordPress only loads without them, and puts them back when they are not the cause' {
+        New-Item -ItemType Directory (Join-Path $script:content 'mu-plugins/host') -Force | Out-Null
+        Set-Content (Join-Path $script:content 'mu-plugins/host-platform.php') '<?php'
+        $script:muSite = Join-Path $env:WPD_SITES_ROOT 'imp'
+        $script:muFatal = { Test-Path (Join-Path $script:muSite 'wp-content/mu-plugins/host-platform.php') }
+        Import-SiteContent -Name 'imp' -ContentDir $script:content -SqlFile $script:sql -OldUrl 'https://live.example.com' -NoUploads 3>$null
+        Test-Path (Join-Path $script:muSite 'disabled-mu-plugins/host-platform.php') | Should -BeTrue
+        Test-Path (Join-Path $script:muSite 'disabled-mu-plugins/host') | Should -BeTrue
+        Get-ChildItem (Join-Path $script:muSite 'wp-content/mu-plugins') | Should -BeNullOrEmpty
+
+        Move-Item (Join-Path $script:muSite 'disabled-mu-plugins/*') (Join-Path $script:muSite 'wp-content/mu-plugins')
+        $script:muFatal = { $true }
+        Disable-BrokenMuPlugins 'imp'
+        Test-Path (Join-Path $script:muSite 'wp-content/mu-plugins/host-platform.php') | Should -BeTrue
+    }
     It 'keeps a generic mu-plugin.php when the site is not from WP Engine' {
         New-Item -ItemType Directory (Join-Path $script:content 'mu-plugins') -Force | Out-Null
         Set-Content (Join-Path $script:content 'mu-plugins/mu-plugin.php') '<?php'
@@ -357,7 +378,7 @@ Describe 'Import-SiteContent integration (real Docker, alternate ports)' -Tag In
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '15354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
     }
     AfterAll {
         foreach ($proj in 'wpdtest-srcsite', 'wpdtest-dstsite', 'wpdtest-dstnoup') {

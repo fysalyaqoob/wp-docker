@@ -30,6 +30,7 @@ x-wp-mounts: &wp-mounts
 services:
   db:
     image: mariadb:10.11
+    command: ["--max-allowed-packet=256M"]   # the 16M default rejects large page-builder rows on import
     restart: unless-stopped
     environment:
       MARIADB_RANDOM_ROOT_PASSWORD: "1"

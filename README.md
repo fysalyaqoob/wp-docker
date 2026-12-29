@@ -12,7 +12,7 @@ Installing WordPress...
 
 Site ready: https://acme.test
 Admin login: admin / <generated password>
-Folder: D:\Sitescme (credentials in .wpd-credentials.txt)
+Folder: D:\Sites\acme (credentials in .wpd-credentials.txt)
 
 $ wpd list
 Name Url                Running
@@ -25,7 +25,7 @@ acme https://acme.test     True
 ## Why
 
 - One command per job: `wpd new` for a blank site, `wpd clone` for a live one.
-- Real HTTPS (mkcert) and automatic `.test` DNS. No hosts-file edits, no admin prompt per site.
+- Real HTTPS (mkcert) and automatic `.test` DNS. No hosts-file edits or admin prompt per site (unless Windows holds port 53, see setup).
 - Cloned sites are made safe: mail is caught locally, cron is off, live URLs are rewritten.
 - 1 to 2 sites at once is the design target. Docker keeps everything isolated and removable.
 
@@ -33,7 +33,7 @@ acme https://acme.test     True
 
 - Windows 11: verified end to end.
 - macOS: written to spec but UNTESTED. Expect rough edges; reports welcome.
-- `clone --ssh`: verified by mocks and by a real-Docker importer test, but NOT against a real server.
+- `clone --ssh`: verified end to end against an OpenSSH server in a container, not yet against a commercial host.
 - `clone --wpress`: verified against a real backup file.
 
 ## Prerequisites
@@ -108,6 +108,7 @@ If another web server holds 80/443, `setup` and `doctor` name it. For a recogniz
 | `wpd clone <name> --wpress <file> [--old-url <url>] [--php 8.3] [--no-uploads] [--bind-code]` | Clone from an All-in-One WP Migration backup, no plugin or license needed | `wpd clone acme --wpress ~/backups/acme.wpress --old-url https://live.example.com` |
 | `wpd up <name>` / `wpd down <name>` | Start or stop a site, data kept | `wpd down acme` |
 | `wpd list` | Sites and whether they run | `wpd list` |
+| `wpd wp <name> <args>` | Run WP-CLI in a site (add `--yes` to commands that ask) | `wpd wp acme plugin list` |
 | `wpd rm <name> [--force]` | Delete containers, volumes, certs and folder; asks first unless `--force` | `wpd rm acme` |
 | `wpd help` | Usage | |
 
@@ -137,7 +138,8 @@ After a clone, the site is made safe to poke at:
 - Outgoing mail goes to Mailpit (a local inbox container), not real recipients.
 - WP-Cron is off.
 - Known risky plugins (mail, payment, marketing automation) are deactivated, never deleted.
-- WP Engine's own must-use plugins (they crash off its servers) are moved to `disabled-mu-plugins` in the site folder, never deleted.
+- WP Engine's own must-use plugins (they crash off its servers) are moved to `disabled-mu-plugins` in the site folder, never deleted. The same happens to any other host's must-use plugins when WordPress only loads without them.
+- A `.wpress` clone runs on the live site's PHP version (7.4 to 8.5) unless you pass `--php`.
 - Search engines discouraged.
 - Live URLs are replaced everywhere, including inside serialized data. A final check scans the database for the live host. A warning means a leftover that is probably harmless (typically email addresses on the live domain). A failure means live URLs remain; the message says how to fix them with `wp search-replace`.
 
@@ -152,6 +154,9 @@ Run `wpd doctor`. Each failing line has a `Fix:`:
 
 ## Known limits
 
+- Multisite networks are not supported: per-site domains in the network tables are not rewritten.
+- Encrypted or compressed `.wpress` backups cannot be read; `wpd` says so and stops.
+- Forms and plugins can still call live services over HTTP after a clone. To block that: `wpd wp <name> config set WP_HTTP_BLOCK_EXTERNAL true --raw`.
 - Live URL replacement is a plain substring match on the host: replacing `https://live.com` also rewrites inside `https://live.com.au`.
 - Double-escaped URLs and unusual encodings are not rewritten; the final live-host check catches them as a failure.
 - Creating or removing a site restarts the shared Traefik container (about 1 s blip for other running sites), because Traefik does not see cert files written from the host through Docker Desktop mounts.
@@ -173,7 +178,7 @@ $env:WPD_INTEGRATION = 1
 pwsh -NoProfile -Command "Invoke-Pester ./tests -Tag Integration -Output Normal"
 ```
 
-They use `WPD_HTTP_PORT=8080`, `WPD_HTTPS_PORT=8443`, `WPD_DNS_PORT=5354`, `WPD_INFRA_PREFIX=wpdtest` so they do not touch a real install. The `.wpress` integration test also needs `WPD_WPRESS_DIR` pointing at a folder with a real `.wpress` file (otherwise it is skipped). `tests/E2E.Tests.ps1` is the end-to-end smoke test.
+They use `WPD_HTTP_PORT=8080`, `WPD_HTTPS_PORT=8443`, `WPD_DNS_PORT=15354`, `WPD_INFRA_PREFIX=wpdtest` so they do not touch a real install. The `.wpress` integration test also needs `WPD_WPRESS_DIR` pointing at a folder with a real `.wpress` file (otherwise it is skipped). `tests/E2E.Tests.ps1` is the end-to-end smoke test.
 
 ## License
 

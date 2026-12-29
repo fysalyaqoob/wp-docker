@@ -126,6 +126,16 @@ Describe 'Get-WpressActivation' {
         Get-WpressActivation '{bad' | Should -BeNullOrEmpty
         Get-WpressActivation '{"SiteURL":"https://a.example.com","Template":"..","Plugins":[]}' | Should -BeNullOrEmpty
     }
+    It 'reads the live PHP version, or nothing when no image exists for it' {
+        Get-WpressPhp '{"PHP":{"Version":"8.1.27"}}' | Should -Be '8.1'
+        Get-WpressPhp '{"PHP":{"Version":"5.6.40"}}' 3>$null | Should -BeNullOrEmpty
+        foreach ($t in '', 'nope', '{}', '{"PHP":{"Version":"8; rm"}}') { Get-WpressPhp $t | Should -BeNullOrEmpty }
+    }
+    It 'refuses encrypted and compressed backups with a clear reason' {
+        { Assert-WpressReadable '{"Encrypted":true}' } | Should -Throw '*encrypted*'
+        { Assert-WpressReadable '{"Compression":{"Enabled":true,"Type":"gzip"}}' } | Should -Throw '*compressed (gzip)*'
+        { Assert-WpressReadable $script:pkg } | Should -Not -Throw
+    }
     It 'is returned by Expand-Wpress' {
         $w = Join-Path $script:fx ([guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory $w | Out-Null
         $e = Std-Entries; $e[0] = @{ Name = 'package.json'; Path = '.'; Data = (B '{"SiteURL":"https://live.example.com","Template":"mytheme","Plugins":["p/p.php"]}') }
@@ -170,6 +180,12 @@ Describe 'Restore-SiteActivation' {
 }
 
 Describe 'Convert-SqlPrefixToken' {
+    It 'keeps bytes that are not valid UTF-8' {
+        $a = Join-Path $script:fx 'raw.sql'; $b = Join-Path $script:fx 'raw.out'
+        [IO.File]::WriteAllBytes($a, [byte[]](@(0xEF, 0xBB, 0xBF) + (0..255) + [Text.Encoding]::ASCII.GetBytes('SERVMASK_PREFIX_x')))
+        Convert-SqlPrefixToken $a $b 'wp_' -ChunkSize 7
+        [IO.File]::ReadAllBytes($b) | Should -Be ([byte[]](@(0xEF, 0xBB, 0xBF) + (0..255) + [Text.Encoding]::ASCII.GetBytes('wp_x')))
+    }
     It 'replaces the token across chunk boundaries' {
         $in = Join-Path $script:fx 'in.sql'; $out = Join-Path $script:fx 'out.sql'
         $t = 'SERVMASK_PREFIX_'
@@ -264,7 +280,7 @@ Describe 'Import-Wpress integration (real Docker, alternate ports)' -Tag Integra
         $script:tmp = Join-Path ([IO.Path]::GetTempPath()) "wpd wpress int $([guid]::NewGuid().ToString('N').Substring(0, 8))"
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'; $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '15354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
     }
     AfterAll {
         $f = 'label=com.docker.compose.project=wpdtest-wpsite'
