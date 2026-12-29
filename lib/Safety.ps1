@@ -33,8 +33,8 @@ function Get-UrlReplacements {
 
 function Search-WpdDb {
     # table:column lines (plus matched text) for a literal search over all tables; case-insensitive per column collation.
-    param([string]$Name, [string]$Pattern)
-    @(Invoke-SiteWpCli $Name @('db', 'search', $Pattern, '--all-tables', '--table_column_once', '--one_line', '--before_context=0', '--after_context=0') |
+    param([string]$Name, [string[]]$Pattern)
+    @(Invoke-SiteWpCliEach $Name @($Pattern | ForEach-Object { , @('db', 'search', $_, '--all-tables', '--table_column_once', '--one_line', '--before_context=0', '--after_context=0', '--skip-plugins', '--skip-themes') }) |
         ForEach-Object { "$_".Trim() } | Where-Object { $_ })
 }
 
@@ -46,10 +46,7 @@ function Assert-NoLiveHost {
     $h = ($OldUrl.Trim() -replace '^(https?:)?//?', '') -replace '[/:].*$', ''
     $h = ($h.ToLowerInvariant() -replace '^www\.', '')
     Write-Host "Checking the database for leftover live URLs ($h); this scans every table and can take a while on large sites..."
-    $urlHits = @()
-    foreach ($host_ in $h, "www.$h") {
-        foreach ($pat in "//$host_", "\/\/$host_", "%2F%2F$host_") { $urlHits += Search-WpdDb $Name $pat }
-    }
+    $urlHits = @(Search-WpdDb $Name @(foreach ($host_ in $h, "www.$h") { "//$host_", "\/\/$host_", "%2F%2F$host_" }))
     if ($urlHits) {
         $shown = ($urlHits | Select-Object -First 20) -join "`n  "
         throw ("A live URL for '$h' is still present after URL replacement. The rest of the clone safety defaults were applied and the site is otherwise safe.`n" +
@@ -115,30 +112,37 @@ function Set-CloneSafety {
     New-Item -ItemType Directory $mu -Force | Out-Null
     Copy-Item (Get-SiteTemplate 'wpd-mail.php') (Join-Path $mu 'wpd-mail.php') -Force
 
-    foreach ($p in Get-UrlReplacements $OldUrl (Get-SiteUrl $Name)) {
-        try { Invoke-SiteWpCli $Name @('search-replace', $p[0], $p[1], '--all-tables', '--precise', '--skip-plugins', '--skip-themes') | Out-Null }
-        catch { throw "URL search-replace failed for '$($p[0])'; the clone still contains live URLs. Fix the problem and run it again. $($_.Exception.Message)" }
+    # Switches first, URLs after: when a replacement fails, mail, payment and cron are already off. Everything runs with
+    # --skip-plugins, so a plugin that crashes locally cannot stop these steps, and no deactivation hook of a live-service
+    # plugin gets the chance to call home.
+    $skip = '--skip-plugins', '--skip-themes'
+    $risky = Get-RiskyPlugins
+    foreach ($status in 'active', 'active-network') {
+        $found = @(Invoke-SiteWpCli $Name (@('plugin', 'list', "--status=$status", '--field=name') + $skip) | ForEach-Object { "$_".Trim() })
+        $hit = @($found | Where-Object { $risky -contains $_ })
+        if ($hit) {
+            $net = if ($status -eq 'active-network') { @('--network') } else { @() }
+            Invoke-SiteWpCli $Name (@('plugin', 'deactivate') + $net + $hit + $skip) | Out-Null
+            Write-Host "Deactivated risky plugins: $($hit -join ', ')"
+        }
     }
 
-    try { Repair-SerializedObjectUrls $Name (Get-UrlReplacements $OldUrl (Get-SiteUrl $Name)) }
-    catch { Write-Warning "Could not check serialized objects for live URLs: $($_.Exception.Message)" }   # the final host check still catches leftovers
-
-    Invoke-SiteWpCli $Name @('option', 'update', 'blog_public', '0') | Out-Null
+    Invoke-SiteWpCli $Name (@('option', 'update', 'blog_public', '0') + $skip) | Out-Null
 
     # DISABLE_WP_CRON normally comes from the compose env, but an imported wp-config.php would not carry it.
     $cron = (Invoke-SiteWpCli $Name @('eval', '--skip-plugins', '--skip-themes', 'echo (defined("DISABLE_WP_CRON") && DISABLE_WP_CRON) ? "wpd-cron-off" : "wpd-cron-on";') | Out-String)
     if ($cron -notmatch 'wpd-cron-off') { Invoke-SiteWpCli $Name @('config', 'set', 'DISABLE_WP_CRON', 'true', '--raw') | Out-Null }
 
-    $risky = Get-RiskyPlugins
-    foreach ($status in 'active', 'active-network') {
-        $found = @(Invoke-SiteWpCli $Name @('plugin', 'list', "--status=$status", '--field=name') | ForEach-Object { "$_".Trim() })
-        $hit = @($found | Where-Object { $risky -contains $_ })
-        if ($hit) {
-            $net = if ($status -eq 'active-network') { @('--network') } else { @() }
-            Invoke-SiteWpCli $Name (@('plugin', 'deactivate') + $net + $hit) | Out-Null
-            Write-Host "Deactivated risky plugins: $($hit -join ', ')"
-        }
+    $pairs = @(Get-UrlReplacements $OldUrl (Get-SiteUrl $Name))
+    try { Invoke-SiteWpCliEach $Name @($pairs | ForEach-Object { , (@('search-replace', $_[0], $_[1], '--all-tables', '--precise', '--no-report') + $skip) }) | Out-Null }
+    catch {
+        $why = $_.Exception.Message -replace '(?s)^docker .*? failed \(exit \d+\): '   # drop the long command line
+        $at = if ($why -match '(?m)^wpd-failed:(\d+)\s*$') { " for '$($pairs[[int]$Matches[1]][0])'" }
+        throw "URL search-replace failed$at; the clone still contains live URLs. Fix the problem and run it again. $why"
     }
+
+    try { Repair-SerializedObjectUrls $Name $pairs }
+    catch { Write-Warning "Could not check serialized objects for live URLs: $($_.Exception.Message)" }   # the final host check still catches leftovers
 
     # Last, so the safe defaults above are applied even when this throws.
     Assert-NoLiveHost $Name $OldUrl

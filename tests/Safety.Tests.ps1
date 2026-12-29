@@ -79,6 +79,7 @@ Describe 'Set-CloneSafety' {
         Set-Content (Join-Path $env:WPD_SITES_ROOT 'acme/docker-compose.yml') '# Rendered by wpd'
         $script:calls = [System.Collections.Generic.List[object]]::new()
         $script:cronOn = $true; $script:active = 'akismet', 'wp-mail-smtp', 'wp-rocket'; $script:network = @(); $script:urlHits = @(); $script:bareHits = @(); $script:failOn = $null
+        Mock Invoke-SiteWpCliEach { foreach ($c in $Commands) { Invoke-SiteWpCli $Name $c } }
         Mock Invoke-SiteWpCli {
             $script:calls.Add($WpArgs)
             if ($script:failOn -and $WpArgs[0] -eq $script:failOn) { throw 'boom' }
@@ -100,10 +101,10 @@ Describe 'Set-CloneSafety' {
     }
     It 'discourages search engines and deactivates only installed active risky plugins' {
         Set-CloneSafety 'acme' 'https://live.example.com'
-        ($script:calls | Where-Object { $_[0] -eq 'option' } | ForEach-Object { $_ -join ' ' }) | Should -Be 'option update blog_public 0'
+        ($script:calls | Where-Object { $_[0] -eq 'option' } | ForEach-Object { $_ -join ' ' }) | Should -Be 'option update blog_public 0 --skip-plugins --skip-themes'
         $d = @($script:calls | Where-Object { $_[0] -eq 'plugin' -and $_[1] -eq 'deactivate' })
         $d.Count | Should -Be 1
-        $d[0][2..($d[0].Count - 1)] | Should -Be @('wp-mail-smtp', 'wp-rocket')
+        $d[0][2..($d[0].Count - 1)] | Should -Be @('wp-mail-smtp', 'wp-rocket', '--skip-plugins', '--skip-themes')
     }
     It 'does nothing for plugins when none are risky, and never deletes' {
         $script:active = @('akismet')
@@ -125,15 +126,20 @@ Describe 'Set-CloneSafety' {
         Set-CloneSafety 'acme' 'https://live.example.com'
         (Get-Content $f -Raw) | Should -Match 'mailpit'
     }
-    It 'throws loudly and stops when search-replace fails' {
+    It 'throws loudly when search-replace fails, with risky plugins and indexing already off' {
         $script:failOn = 'search-replace'
         { Set-CloneSafety 'acme' 'https://live.example.com' } | Should -Throw '*search-replace failed*live URLs*'
-        $script:calls | Where-Object { $_[0] -eq 'option' } | Should -BeNullOrEmpty
+        $script:calls | Where-Object { $_[0] -eq 'option' } | Should -Not -BeNullOrEmpty
+        $script:calls | Where-Object { $_[1] -eq 'deactivate' } | Should -Not -BeNullOrEmpty
+    }
+    It 'names the URL whose replacement failed, without echoing the whole command' {
+        Mock Invoke-SiteWpCliEach { throw "docker compose sh -c wp 'a' || { echo wpd-failed:0 >&2; exit 1; } failed (exit 1): Error: boom`nwpd-failed:1`nSuccess: Made 3 replacements." }
+        { Set-CloneSafety 'acme' 'https://live.example.com' } | Should -Throw "URL search-replace failed for 'http://live.example.com'*Fix the problem and run it again. Error: boom*"
     }
     It 'deactivates risky network-active plugins with --network' {
         $script:active = @(); $script:network = @('wp-rocket', 'akismet')
         Set-CloneSafety 'acme' 'https://live.example.com'
-        ($script:calls | Where-Object { $_[1] -eq 'deactivate' } | ForEach-Object { $_ -join ' ' }) | Should -Be 'plugin deactivate --network wp-rocket'
+        ($script:calls | Where-Object { $_[1] -eq 'deactivate' } | ForEach-Object { $_ -join ' ' }) | Should -Be 'plugin deactivate --network wp-rocket --skip-plugins --skip-themes'
     }
     It 'searches for URL-shaped forms of the bare host (no www) and then the bare host, and passes when nothing is found' {
         Set-CloneSafety 'acme' 'https://www.Live.example.com/'
@@ -198,7 +204,7 @@ Describe 'Clone safety integration (real Docker, alternate ports)' -Tag Integrat
         New-Item -ItemType Directory $script:tmp -Force | Out-Null
         $env:WPD_HOME = Join-Path $script:tmp 'home'
         $env:WPD_SITES_ROOT = Join-Path $script:tmp 'sites'
-        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '5354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
+        $env:WPD_HTTP_PORT = '8080'; $env:WPD_HTTPS_PORT = '8443'; $env:WPD_DNS_PORT = '15354'; $env:WPD_HOSTS_FILE = Join-Path ([IO.Path]::GetTempPath()) 'wpd-test-hosts'; $env:WPD_CODE_MOUNT = 'bind'; $env:WPD_INFRA_PREFIX = 'wpdtest'
     }
     AfterAll {
         foreach ($proj in 'wpdtest-safe') {
